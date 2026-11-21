@@ -13,5 +13,5 @@ The Rust API is built on top of the C API.
   cpp/api
   c/api
   python/api
-  Rust API Documentation <https://github.com/bitwuzla/bitwuzla/tree/main/src/api/rust>
+  Rust API Documentation <https://docs.rs/bitwuzla>
   OCaml API Documentation <https://ocaml.org/p/bitwuzla-cxx/latest/doc/index.html>
