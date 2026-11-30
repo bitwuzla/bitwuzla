@@ -100,8 +100,17 @@ Rewriter::rewrite(const Node& node)
     auto [it, inserted] = d_cache.emplace(cur, Node());
     if (inserted)
     {
-      visit.insert(visit.end(), cur.begin(), cur.end());
-      continue;
+      // Abstractions are leaves. Rewriting below an abstraction may yield a
+      // different abstraction node and would result in the original abstraction
+      // not being properly refined. This cannot happen when children of
+      // AM_ABSTRACT are fully rewritten. However, in certain cases children are
+      // not fully rewritten if the recursion limit is reached.
+      if (cur.kind() != node::Kind::AM_ABSTRACT)
+      {
+        visit.insert(visit.end(), cur.begin(), cur.end());
+        continue;
+      }
+      it->second = cur;
     }
     else if (it->second.is_null())
     {
