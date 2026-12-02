@@ -2,6 +2,9 @@
 
 This file collects a summary of important and/or user-visible changes.
 
+- Fixed incorrect sat answers when the rewriter reached its recursion limit,
+  e.g., on deep `ite` chains (#237, #238).
+
 ## News for version 0.11.0
 
 - **Rust API**: New Rust bindings in `src/api/rust`. The crate `bitwuzla`
