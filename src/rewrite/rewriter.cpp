@@ -100,17 +100,8 @@ Rewriter::rewrite(const Node& node)
     auto [it, inserted] = d_cache.emplace(cur, Node());
     if (inserted)
     {
-      // Abstractions are leaves. Rewriting below an abstraction may yield a
-      // different abstraction node and would result in the original abstraction
-      // not being properly refined. This cannot happen when children of
-      // AM_ABSTRACT are fully rewritten. However, in certain cases children are
-      // not fully rewritten if the recursion limit is reached.
-      if (cur.kind() != node::Kind::AM_ABSTRACT)
-      {
-        visit.insert(visit.end(), cur.begin(), cur.end());
-        continue;
-      }
-      it->second = cur;
+      visit.insert(visit.end(), cur.begin(), cur.end());
+      continue;
     }
     else if (it->second.is_null())
     {
@@ -129,8 +120,10 @@ Rewriter::rewrite(const Node& node)
         assert(it != d_cache.end());
         it->second = res;
         // Rewriting is idempotent, cache the result as rewritten to not
-        // traverse it again if it is rewritten later on.
-        if (res != cur && !d_recursion_limit_reached)
+        // traverse it again if it is rewritten later on. This also holds if
+        // the result is only partially rewritten (recursion limit), where it
+        // keeps a later rewrite from yielding a different result.
+        if (res != cur)
         {
           d_cache.emplace(res, res);
         }
@@ -473,8 +466,18 @@ Rewriter::is_bv_xor(const Node& node, Node& child0, Node& child1)
 void
 Rewriter::clear_cache()
 {
-  d_cache.clear();
-  d_eval_cache.clear();
+  // Once the recursion limit was reached, nodes may be only partially
+  // rewritten. Keep the cache, since rewriting them again with an empty cache
+  // may yield a different result than the one already in use.
+  if (!d_recursion_limit_reached)
+  {
+    d_cache.clear();
+  }
+  // d_eval_cache is d_cache if the rewrite level is greater 0.
+  if (&d_eval_cache != &d_cache)
+  {
+    d_eval_cache.clear();
+  }
 }
 
 NodeManager&
@@ -495,11 +498,21 @@ Rewriter::_rewrite(const Node& node)
     return it->second;
   }
 
-  // Limit rewrite recursion depth if we run into rewrite cycles in production
-  // mode. Ideally, this should not happen, but if it does, we do not crash.
-  if (d_num_rec_calls >= RECURSION_LIMIT)
+  // Limit the rewrite recursion depth to not run out of stack on rewrite
+  // cycles and rules that recurse deeply. The node is then only partially
+  // rewritten, see d_recursion_limit_reached.
+  if (d_num_rec_calls >= d_recursion_limit)
   {
-    assert(false);
+    // Reaching the limit indicates a rewrite cycle or a rule that recurses
+    // deeply, which should be addressed. Only tests lower the limit to reach
+    // it on purpose.
+    assert(d_recursion_limit < RECURSION_LIMIT);
+    if (!d_recursion_limit_reached)
+    {
+      Log(1) << "rewriter recursion limit reached, terms are only partially "
+                "rewritten";
+    }
+    ++d_stats.num_recursion_limit_reached;
     d_recursion_limit_reached = true;
     it->second                = node;
     return it->second;
@@ -656,9 +669,18 @@ Rewriter::_rewrite(const Node& node)
   assert(it->second.is_null());
 
   // Cache result
-  it->second = res;
+  Node& res_cached = it->second;
+  res_cached       = res;
 
-  return it->second;
+  // Once the recursion limit was reached, results may be only partially
+  // rewritten. Cache them as rewritten, so that rewriting them again later
+  // does not yield a different result.
+  if (d_recursion_limit_reached)
+  {
+    d_cache.emplace(res_cached, res_cached);
+  }
+
+  return res_cached;
 }
 
 const Node&
@@ -2447,7 +2469,9 @@ Rewriter::Statistics::Statistics(util::Statistics& stats,
           stats.new_or_get_stat<util::HistogramStatistic>(prefix + "rewrite")),
       evals(stats.new_or_get_stat<util::HistogramStatistic>(prefix + "eval")),
       num_rewrites(stats.new_or_get_stat<uint64_t>(prefix + "num_rewrites")),
-      num_evals(stats.new_or_get_stat<uint64_t>(prefix + "num_evals"))
+      num_evals(stats.new_or_get_stat<uint64_t>(prefix + "num_evals")),
+      num_recursion_limit_reached(stats.new_or_get_stat<uint64_t>(
+          prefix + "num_recursion_limit_reached"))
 {
 }
 

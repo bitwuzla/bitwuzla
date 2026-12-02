@@ -1954,6 +1954,18 @@ if get_option('buildtype') == 'release'
   ]
 endif
 
+# Tests that reach the rewriter recursion limit, which is an assertion failure
+# if assertions are enabled.
+if get_option('b_ndebug') == 'true' or (
+  get_option('b_ndebug') == 'if-release'
+  and get_option('buildtype') == 'release'
+)
+  tests_smt2 += [
+    ['rewrite/array/issue237.smt2'],
+    ['rewrite/bv/issue238.smt2'],
+  ]
+endif
+
 if get_option('cadical')
   tests_smt2 += tests_smt2_get_interpolant
 endif

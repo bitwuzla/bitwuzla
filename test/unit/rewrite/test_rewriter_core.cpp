@@ -1636,5 +1636,39 @@ TEST_F(TestRewriterCore, core_exists_elim)
   test_rule<kind>(ex);
 }
 
+/* recursion limit ---------------------------------------------------------- */
+
+namespace {
+/** A rewriter with a lowered recursion limit. */
+class RewriterWithLimit : public Rewriter
+{
+ public:
+  RewriterWithLimit(Env& env, uint64_t limit)
+      : Rewriter(env, Rewriter::LEVEL_MAX, "limit")
+  {
+    d_recursion_limit = limit;
+  }
+  bool limit_reached() const { return d_recursion_limit_reached; }
+};
+}  // namespace
+
+TEST_F(TestRewriterCore, recursion_limit_consistent)
+{
+  Env env(d_nm, d_sat_factory);
+  RewriterWithLimit rewriter(env, 1);
+  // BV_SUB_ELIM builds (bvadd a (bvneg a)) with mk_node(), which reaches the
+  // limit. The result contains bvneg, which is otherwise always eliminated.
+  Node node = d_nm.mk_node(Kind::BV_SUB, {d_bv4_a, d_bv4_a});
+  Node res  = rewriter.rewrite(node);
+  ASSERT_TRUE(rewriter.limit_reached());
+  ASSERT_EQ(res.kind(), Kind::BV_ADD);
+  ASSERT_TRUE(res[0].kind() == Kind::BV_NEG || res[1].kind() == Kind::BV_NEG);
+  // Rewriting the partially rewritten result again, e.g., as part of a lemma
+  // after preprocessing cleared the cache, must not rewrite it further.
+  rewriter.clear_cache();
+  ASSERT_EQ(res, rewriter.rewrite(res));
+  ASSERT_EQ(res, rewriter.rewrite(node));
+}
+
 /* -------------------------------------------------------------------------- */
 }  // namespace bzla::test

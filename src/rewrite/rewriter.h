@@ -207,7 +207,11 @@ class Rewriter
 
   bool is_bv_xor(const Node& node, Node& child0, Node& child1);
 
-  /** Clear rewrite cache. */
+  /**
+   * Clear rewrite cache.
+   * @note Keeps the cache if the recursion limit was reached, see
+   *       d_recursion_limit_reached.
+   */
   void clear_cache();
 
   NodeManager& nm();
@@ -372,7 +376,14 @@ class Rewriter
   uint64_t d_num_nodes = 0;
 #endif
   uint64_t d_num_rec_calls = 0;
-  /** Indicates whether rewrite recursion limit was reached. */
+  /** The limit for d_num_rec_calls, lowered by tests. */
+  uint64_t d_recursion_limit = RECURSION_LIMIT;
+  /**
+   * Indicates whether the recursion limit was reached. Nodes may then be only
+   * partially rewritten, and rewriting them again could yield a different
+   * result. To rewrite consistently from then on, every result is cached as
+   * rewritten to itself and clear_cache() keeps the cache.
+   */
   bool d_recursion_limit_reached = false;
 
   struct Statistics
@@ -382,6 +393,8 @@ class Rewriter
     util::HistogramStatistic& evals;
     uint64_t& num_rewrites;
     uint64_t& num_evals;
+    /** The number of nodes left unrewritten at the recursion limit. */
+    uint64_t& num_recursion_limit_reached;
   } d_stats;
 };
 
