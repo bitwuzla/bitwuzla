@@ -2,6 +2,8 @@
 
 This file collects a summary of important and/or user-visible changes.
 
+## News for version 0.11.1
+
 - Fixed incorrect sat answers when the rewriter reached its recursion limit,
   e.g., on deep `ite` chains (#237, #238).
 
