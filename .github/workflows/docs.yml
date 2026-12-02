@@ -1,0 +1,95 @@
+name: Docs
+
+# Builds the documentation and, if requested, publishes it to the website
+# repository bitwuzla/bitwuzla.github.io. Publishing pushes with the deploy key
+# WEBSITE_DEPLOY_KEY of the website environment, which only allows release
+# tags. To republish the documentation of a release, run this workflow on its
+# tag: gh workflow run docs.yml --ref <tag> -f publish=true
+
+on:
+  workflow_call:
+    inputs:
+      publish:
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish to the website (release tags only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build documentation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgmp-dev libmpfr-dev doxygen
+          python3 -m venv ~/venv
+          ~/venv/bin/pip install meson ninja cython \
+            sphinx sphinx-rtd-theme breathe sphinxcontrib-bibtex sphinx-tabs
+          echo ~/venv/bin >> $GITHUB_PATH
+
+      # The Python API is needed for autodoc and the binary for the usage
+      # page, so this is a full build. LTO only adds link time here.
+      - name: Build
+        run: |
+          python3 configure.py release --no-lto --docs --python
+          meson compile -C build
+
+      # build/docs-gh is the Jekyll-compatible copy written by
+      # docs/jekyll_fix.py. Its hidden files (.doctrees, .buildinfo) are
+      # build state and are not uploaded.
+      - name: Upload documentation
+        uses: actions/upload-artifact@v7
+        with:
+          name: docs
+          path: build/docs-gh
+          if-no-files-found: error
+
+  publish:
+    name: Publish documentation
+    needs: [build]
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    environment: website
+    concurrency:
+      group: publish-docs
+      cancel-in-progress: false
+    steps:
+      - name: Checkout website
+        uses: actions/checkout@v5
+        with:
+          repository: bitwuzla/bitwuzla.github.io
+          ssh-key: ${{ secrets.WEBSITE_DEPLOY_KEY }}
+
+      - name: Download documentation
+        uses: actions/download-artifact@v7
+        with:
+          name: docs
+          path: ${{ runner.temp }}/docs
+
+      # Replace docs/ as a whole so that pages removed from the documentation
+      # are removed from the website, too.
+      - name: Publish
+        run: |
+          rm -rf docs
+          cp -r "$RUNNER_TEMP/docs" docs
+          git add -A docs
+          if git diff --cached --quiet; then
+            echo "Documentation is up to date."
+            exit 0
+          fi
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git commit -q -m "Update docs to $GITHUB_REF_NAME."
+          git push

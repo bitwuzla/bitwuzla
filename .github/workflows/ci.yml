@@ -129,6 +129,14 @@ jobs:
             fi
           done
 
+  # Builds the documentation on every run and publishes it to the website on
+  # release tags.
+  docs:
+    uses: ./.github/workflows/docs.yml
+    with:
+      publish: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name != 'latest' }}
+    secrets: inherit
+
   build:
     needs: [update-latest]
     strategy:
