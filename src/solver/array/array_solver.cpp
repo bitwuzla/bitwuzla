@@ -147,24 +147,12 @@ ArraySolver::check()
 Node
 ArraySolver::value(const Node& term)
 {
-  assert(term.type().is_array() || is_theory_leaf(term));
+  // Equalities are evaluated by the engine on normalized array values.
+  assert(term.type().is_array() || term.kind() == Kind::SELECT);
   assert(!d_in_check);
 
   Kind k = term.kind();
-  if (k == Kind::EQUAL)
-  {
-    // Only not registered equalities should be queried, for all others we can
-    // use the value in the bit-vector abstraction. This should only happen
-    // when values are queried for equalities that are not part of the
-    // bit-vector abstraction.
-    assert(std::find(d_equalities.begin(), d_equalities.end(), term)
-           == std::end(d_equalities));
-    std::unordered_map<Node, Node> cache;
-    Node a1 = construct_model_value(term[0], cache);
-    Node a2 = construct_model_value(term[1], cache);
-    return d_env.nm().mk_value(a1 == a2);
-  }
-  else if (k == Kind::SELECT)
+  if (k == Kind::SELECT)
   {
     // Select index from constructed normalized array value.
     std::unordered_map<Node, Node> cache;
