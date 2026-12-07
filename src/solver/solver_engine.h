@@ -158,6 +158,15 @@ class SolverEngine
   const Node& cached_value(const Node& term) const;
 
   /**
+   * Get cached model value for given term, normalized if it is a store. Store
+   * values are stores over the values of their children. They are normalized
+   * where a canonical value is required, i.e., for equalities, constant array
+   * elements and the returned value, and for selects and function arguments,
+   * which then reuse memoized normalized values.
+   */
+  Node normalized_value(const Node& term);
+
+  /**
    * Compute the assertion level a term is associated with.
    * Used to encode lemma terms at the level of their dependencies, rather than
    * at the current top assertion level.
@@ -199,7 +208,10 @@ class SolverEngine
   /** Counter for how often a statistics line was printed. */
   uint64_t d_num_printed_stats = 0;
 
-  /** Model value cache for _value(). */
+  /**
+   * Model value cache for _value(). Store values are not normalized, see
+   * normalized_value().
+   */
   std::unordered_map<Node, Node> d_value_cache;
 
   /** Associated solving context. */

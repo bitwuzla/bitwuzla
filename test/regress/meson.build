@@ -42,6 +42,7 @@ tests_smt2 = [
   ## get-value
   ['get-value/array-issue32.smt2'],
   ['get-value/array-issue35.smt2'],
+  ['get-value/array-issue236.smt2'],
   ['get-value/array.smt2'],
   ['get-value/bv1.smt2'],
   ['get-value/bv2.smt2'],

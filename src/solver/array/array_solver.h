@@ -55,6 +55,12 @@ class ArraySolver : public Solver
 
   Node value(const Node& term) override;
 
+  /**
+   * Clear the memoized normalized store values. They do not depend on the
+   * model, clearing them only bounds their lifetime.
+   */
+  void reset_normalized_values();
+
   void register_term(const Node& term) override;
 
  private:
@@ -276,6 +282,12 @@ class ArraySolver : public Solver
    */
   std::unordered_map<std::pair<uint64_t, uint64_t>, std::vector<Node>>
       d_updated_indices;
+
+  /**
+   * Maps store values to their normalized values, see value().
+   * @note This cache is reset via reset_normalized_values().
+   */
+  std::unordered_map<Node, Node> d_normalized_values;
 
   /** Maps access node to Access objects. */
   std::unordered_map<Node, Access> d_accesses;

@@ -80,6 +80,7 @@ SolverEngine::solve()
   {
     // Reset model cache
     d_value_cache.clear();
+    d_array_solver.reset_normalized_values();
 
     // Process lemmas generated in previous iteration.
     process_lemmas();
@@ -694,8 +695,9 @@ SolverEngine::_value(const Node& term)
             if (k == Kind::SELECT)
             {
               Log(3) << "unregistered select encountered: " << cur;
-              Node sel = nm.mk_node(
-                  Kind::SELECT, {cached_value(cur[0]), cached_value(cur[1])});
+              Node sel =
+                  nm.mk_node(Kind::SELECT,
+                             {normalized_value(cur[0]), cached_value(cur[1])});
               value = d_array_solver.value(sel);
             }
             // Compute value of function application based on current function
@@ -706,7 +708,7 @@ SolverEngine::_value(const Node& term)
               std::vector<Node> args{cur[0]};
               for (size_t i = 1; i < cur.num_children(); ++i)
               {
-                args.push_back(cached_value(cur[i]));
+                args.push_back(normalized_value(cur[i]));
                 assert(!args.back().is_null());
               }
               Node app = nm.mk_node(Kind::APPLY, args);
@@ -876,7 +878,10 @@ SolverEngine::_value(const Node& term)
           std::vector<Node> values;
           for (const Node& arg : cur)
           {
-            values.push_back(cached_value(arg));
+            // Array values are only comparable if normalized, an ite only
+            // selects one of them.
+            values.push_back(k == Kind::EQUAL ? normalized_value(arg)
+                                              : cached_value(arg));
           }
           value = Evaluator::evaluate(nm, k, values, cur.indices());
         }
@@ -884,16 +889,16 @@ SolverEngine::_value(const Node& term)
 
         // Array kinds
         case Kind::CONST_ARRAY:
-          value = nm.mk_const_array(cur.type(), {cached_value(cur[0])});
+          value = nm.mk_const_array(cur.type(), {normalized_value(cur[0])});
           break;
 
         case Kind::STORE:
+          // Not normalized here, see normalized_value(), which avoids
+          // normalizing every store of a chain.
           value = nm.mk_node(Kind::STORE,
                              {cached_value(cur[0]),
                               cached_value(cur[1]),
                               cached_value(cur[2])});
-          // Call array solver to normalize value
-          value = d_array_solver.value(value);
           break;
 
         // Function kinds
@@ -910,7 +915,7 @@ SolverEngine::_value(const Node& term)
     visit.pop_back();
   } while (!visit.empty());
 
-  return cached_value(term);
+  return normalized_value(term);
 }
 
 void
@@ -930,6 +935,14 @@ SolverEngine::cached_value(const Node& term) const
   assert(it != d_value_cache.end());
   assert(!it->second.is_null());
   return it->second;
+}
+
+Node
+SolverEngine::normalized_value(const Node& term)
+{
+  // A copy, the array solver may add values to the cache.
+  Node value = cached_value(term);
+  return value.kind() == Kind::STORE ? d_array_solver.value(value) : value;
 }
 
 uint32_t

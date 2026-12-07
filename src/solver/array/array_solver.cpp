@@ -171,9 +171,36 @@ ArraySolver::value(const Node& term)
     return construct_model_value(term[0], cache, d_solver_state.value(term[1]));
   }
 
+  // The engine normalizes store values on demand, possibly repeatedly.
+  if (k == Kind::STORE)
+  {
+    auto it = d_normalized_values.find(term);
+    if (it != d_normalized_values.end())
+    {
+      return it->second;
+    }
+  }
+
   // Construct normalized array value, i.e., ordered by index
   std::unordered_map<Node, Node> cache;
-  return construct_model_value(term, cache);
+  Node res = construct_model_value(term, cache);
+  if (k == Kind::STORE)
+  {
+    d_normalized_values.emplace(term, res);
+  }
+  // The engine caches returned values, e.g., of array constants, and passes
+  // them back for normalization.
+  if (res.kind() == Kind::STORE)
+  {
+    d_normalized_values.emplace(res, res);
+  }
+  return res;
+}
+
+void
+ArraySolver::reset_normalized_values()
+{
+  d_normalized_values.clear();
 }
 
 void
@@ -1182,6 +1209,13 @@ ArraySolver::construct_model_value(const Node& array,
     else if (k == Kind::ITE)
     {
       cur = d_solver_state.value(cur[0]).value<bool>() ? cur[1] : cur[2];
+    }
+    // Continue with the normalized value of the rest of the chain if known,
+    // which avoids walking the rest of a chain each time a store is added.
+    auto it = d_normalized_values.find(cur);
+    if (it != d_normalized_values.end())
+    {
+      cur = it->second;
     }
   }
 
