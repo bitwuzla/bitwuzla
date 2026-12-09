@@ -1,0 +1,175 @@
+--- a/src/file.cpp
++++ b/src/file.cpp
+@@ -14,7 +14,7 @@ extern "C" {
+ #include <unistd.h>
+ }
+ 
+-#ifndef _WIN32
++#if !defined(_WIN32) && !defined(__wasi__)
+ 
+ extern "C" {
+ #include <sys/wait.h>
+@@ -247,7 +247,12 @@ FILE *File::open_pipe (Internal *internal, const char *fmt,
+   size_t cmd_size = strlen (fmt) + strlen (path);
+   char *cmd = new char[cmd_size];
+   snprintf (cmd, cmd_size, fmt, path);
++#ifdef __wasi__
++  (void) mode;
++  FILE *res = 0; // WASI cannot start processes
++#else
+   FILE *res = popen (cmd, mode);
++#endif
+   delete[] cmd;
+   return res;
+ }
+@@ -266,7 +271,7 @@ FILE *File::read_pipe (Internal *internal, const char *fmt, const int *sig,
+   return open_pipe (internal, fmt, path, "r");
+ }
+ 
+-#ifndef _WIN32
++#if !defined(_WIN32) && !defined(__wasi__)
+ 
+ #if defined(__APPLE__) || defined(__MACH__)
+ static std::mutex compressed_file_writing_mutex;
+@@ -401,7 +406,7 @@ File *File::read (Internal *internal, const char *path) {
+ File *File::write (Internal *internal, const char *path) {
+   FILE *file;
+   int close_output = 3, child_pid = 0;
+-#ifndef _WIN32
++#if !defined(_WIN32) && !defined(__wasi__)
+   if (has_suffix (path, ".xz"))
+     file = write_pipe (internal, "xz -c", path, child_pid);
+   else if (has_suffix (path, ".bz2"))
+@@ -440,9 +445,11 @@ void File::close (bool print) {
+   if (close_file == 2) {
+     if (print)
+       MSG ("closing input pipe to read '%s'", name ());
++#ifndef __wasi__
+     pclose (file);
++#endif
+   }
+-#ifndef _WIN32
++#if !defined(_WIN32) && !defined(__wasi__)
+   if (close_file == 3) {
+     if (print)
+       MSG ("closing output pipe to write '%s'", name ());
+--- a/src/file.hpp
++++ b/src/file.hpp
+@@ -57,7 +57,7 @@ class File {
+                           const char *mode);
+   static FILE *read_pipe (Internal *, const char *fmt, const int *sig,
+                           const char *path);
+-#ifndef _WIN32
++#if !defined(_WIN32) && !defined(__wasi__)
+   static FILE *write_pipe (Internal *, const char *fmt, const char *path,
+                            int &child_pid);
+ #endif
+--- a/src/random.cpp
++++ b/src/random.cpp
+@@ -78,7 +78,7 @@ static uint64_t hash_machine_identifier () {
+ // work.  As an additional measure to increase the possibility to get
+ // different seeds we are now also using network addresses (explicitly).
+ 
+-#ifndef _WIN32
++#if !defined(_WIN32) && !defined(__wasi__)
+ 
+ extern "C" {
+ #include <ifaddrs.h>
+@@ -102,7 +102,7 @@ static uint64_t hash_network_addresses () {
+   // you really need to run 'mobical' on a Windows cluster where each node
+   // has identical IP addresses.
+ 
+-#ifndef _WIN32
++#if !defined(_WIN32) && !defined(__wasi__)
+   struct ifaddrs *addrs;
+   if (!getifaddrs (&addrs)) {
+     for (struct ifaddrs *addr = addrs; addr; addr = addr->ifa_next) {
+--- a/src/resources.cpp
++++ b/src/resources.cpp
+@@ -130,7 +130,9 @@ uint64_t maximum_resident_set_size () {
+   struct rusage u;
+   if (getrusage (RUSAGE_SELF, &u))
+     return 0;
+-#ifndef __APPLE__
++#if defined(__wasi__)
++  return 0;
++#elif !defined(__APPLE__)
+   return ((uint64_t) u.ru_maxrss) << 10;
+ #else
+   return ((uint64_t) u.ru_maxrss);
+--- a/src/signal.cpp
++++ b/src/signal.cpp
+@@ -23,7 +23,7 @@ static volatile sig_atomic_t signal_value = 0;
+ static volatile bool caught_signal = false;
+ static Handler *signal_handler;
+ 
+-#ifndef _WIN32
++#if !defined(_WIN32) && !defined(__wasi__)
+ 
+ static volatile bool caught_alarm = false;
+ static volatile bool alarm_set = false;
+@@ -43,7 +43,7 @@ void Handler::catch_alarm () { catch_signal (SIGALRM); }
+ SIGNALS
+ #undef SIGNAL
+ 
+-#ifndef _WIN32
++#if !defined(_WIN32) && !defined(__wasi__)
+ 
+ static void (*SIGALRM_handler) (int);
+ 
+@@ -66,7 +66,7 @@ void Signal::reset () {
+   SIG##_handler = 0;
+   SIGNALS
+ #undef SIGNAL
+-#ifndef _WIN32
++#if !defined(_WIN32) && !defined(__wasi__)
+   reset_alarm ();
+ #endif
+   caught_signal = false;
+@@ -79,7 +79,7 @@ const char *Signal::name (int sig) {
+     return #SIG;
+   SIGNALS
+ #undef SIGNAL
+-#ifndef _WIN32
++#if !defined(_WIN32) && !defined(__wasi__)
+   if (sig == SIGALRM)
+     return "SIGALRM";
+ #endif
+@@ -87,7 +87,7 @@ const char *Signal::name (int sig) {
+ }
+ 
+ static void catch_signal (int sig) {
+-#ifndef _WIN32
++#if !defined(_WIN32) && !defined(__wasi__)
+   if (sig == SIGALRM && absolute_real_time () >= alarm_time) {
+     if (!caught_alarm) {
+       caught_alarm = true;
+@@ -123,7 +123,7 @@ void Signal::set (Handler *h) {
+ #undef SIGNAL
+ }
+ 
+-#ifndef _WIN32
++#if !defined(_WIN32) && !defined(__wasi__)
+ 
+ void Signal::alarm (int seconds) {
+   assert (seconds >= 0);
+--- a/src/signal.hpp
++++ b/src/signal.hpp
+@@ -10,7 +10,7 @@ public:
+   Handler () {}
+   virtual ~Handler () {}
+   virtual void catch_signal (int sig) = 0;
+-#ifndef _WIN32
++#if !defined(_WIN32) && !defined(__wasi__)
+   virtual void catch_alarm ();
+ #endif
+ };
+@@ -20,7 +20,7 @@ class Signal {
+ public:
+   static void set (Handler *);
+   static void reset ();
+-#ifndef _WIN32
++#if !defined(_WIN32) && !defined(__wasi__)
+   static void alarm (int seconds);
+   static void reset_alarm ();
+ #endif

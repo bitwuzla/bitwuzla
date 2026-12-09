@@ -29,8 +29,11 @@ is_sat_solver_configured = get_option('cadical') or \
                            get_option('cryptominisat') or \
                            get_option('gimsatul') or \
                            get_option('kissat')
+# The binary needs threads for its time limit, which wasm32-wasi lacks
+build_binary = is_sat_solver_configured and host_machine.system() != 'wasi'
+
 # Configure testing
-if not is_sat_solver_configured
+if not build_binary
   enable_testing = false
 else
   if get_option('testing').auto()

@@ -452,6 +452,6 @@ bitwuzla_dep = declare_dependency(include_directories: bitwuzla_inc,
 pkg = import('pkgconfig')
 pkg.generate(bitwuzla_lib)
 
-if is_sat_solver_configured
+if build_binary
   subdir('main')
 endif
