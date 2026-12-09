@@ -117,6 +117,18 @@ endif
 if not compiler.has_function('closefrom', prefix: '#include <fcntl.h>')
   cpp_args += ['-DNCLOSEFROM']
 endif
+# wasi-libc provides signals, getrusage and getpid only as emulations, which
+# have to be enabled and linked explicitly
+if host_machine.system() == 'wasi'
+  cpp_args += ['-D_WASI_EMULATED_SIGNAL',
+               '-D_WASI_EMULATED_PROCESS_CLOCKS',
+               '-D_WASI_EMULATED_GETPID']
+  foreach lib : ['wasi-emulated-signal',
+                 'wasi-emulated-process-clocks',
+                 'wasi-emulated-getpid']
+    dependencies += [compiler.find_library(lib)]
+  endforeach
+endif
 
 cadical_lib = static_library('cadical',
                       sources: sources,
