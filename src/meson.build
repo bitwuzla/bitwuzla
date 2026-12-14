@@ -86,7 +86,7 @@ if cadical_dep.found() and not cadical_patched
 endif
 
 cms_dep = dependency('cryptominisat5',
-                     version: '5.11.21',
+                     version: '5.18.1',
                      include_type: 'system',
                      static: build_static,
                      required: get_option('cryptominisat'))
