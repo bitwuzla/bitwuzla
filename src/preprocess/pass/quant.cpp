@@ -436,27 +436,23 @@ PassQuant::find_inverse(const Node& body, const Node& var, bool negated)
   // computation: if we find a non-negated equality a = b in A (where x appears
   // in either a or b) and can derive an inverse x = t for this equality and x
   // does not occur in t, we can replace the body C with C[x/t].
+  //
+  // Note that we prefer (the cheaper) DER over inverse computation.
 
-  if (kind == Kind::EQUAL && !negated && utils::has_x(cur, var))
+  if (kind == Kind::EQUAL && !negated)
   {
-    if (var.type().is_bv() || var.type().is_bool())
+    if (cur[0] == var || cur[1] == var)
+    {
+      const Node& t = cur[0] == var ? cur[1] : cur[0];
+      return utils::has_x(t, var) ? Node() : t;
+    }
+    if ((var.type().is_bv() || var.type().is_bool()) && utils::has_x(cur, var))
     {
       auto [inv, conds] = d_bv_inverter.invert(cur, var);
       assert(!utils::has_x(inv, var));
       if (!inv.is_null() && conds.empty())
       {
         return inv;
-      }
-    }
-    else
-    {
-      if (cur[0] == var && !utils::has_x(cur[1], var))
-      {
-        return cur[1];
-      }
-      if (cur[1] == var && !utils::has_x(cur[0], var))
-      {
-        return cur[0];
       }
     }
   }
@@ -518,7 +514,7 @@ PassQuant::eliminate(const Node& node)
   // occur in t.
   //
   // Hence, when trying to find such equalities, we start with negated = true.
-  // Note: find_inverse() also handles the common DER case for non-BV vars.
+  // Note: find_inverse() also handles the common DER case.
   //
   // For deep quantifier chains, we get a quadratic overhead if eliminate()
   // processes each quantifier sequentially. Thus, we process such chains in
