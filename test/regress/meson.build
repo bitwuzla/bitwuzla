@@ -55,6 +55,8 @@ tests_smt2 = [
   ## options
   ['options/set_option_bool_value_case.smt2'],
   ['options/time_limit_out_of_range.smt2', ['-t', '99999999999999999999999']],
+  ['options/time_limit_invalid_option.smt2', ['-t', '10000', '--no-such-option']],
+  ['options/time_limit_parse_error.smt2', ['-t', '10000']],
   ['options/bv_output_format_overflow.smt2', ['--bv-output-format', '258']],
   ## parser
   ['parser/annotation_attribute_values.smt2'],

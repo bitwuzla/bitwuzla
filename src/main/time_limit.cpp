@@ -12,11 +12,12 @@
 
 #include <pthread.h>  // Required for workaround
 
+#include <chrono>
 #include <condition_variable>
 #include <cstdlib>
 #include <iostream>
 #include <mutex>
-#include <thread>
+#include <stop_token>
 
 #include "bitwuzla/cpp/parser.h"
 
@@ -38,29 +39,19 @@ pthread_cond_var_bug_workaround()
   pthread_cond_wait(&c, &mt);
 }
 
-using namespace std::chrono_literals;
+namespace {
 
-std::condition_variable cv;
-std::mutex cv_m;
-bool time_limit_set = false;
-// Predicate guarded by cv_m: set to true by reset_time_limit() once solving has
-// finished so that the timeout thread can distinguish a genuine timeout from a
-// notification or a spurious wakeup.
-bool done = false;
-
-bitwuzla::parser::Parser* g_parser = nullptr;
-
-void
-timeout_reached()
+[[noreturn]] void
+timeout_reached(bitwuzla::parser::Parser* parser)
 {
   std::cout << "unknown" << std::endl;
-  if (g_parser != nullptr)
+  if (parser != nullptr)
   {
-    auto bitwuzla = g_parser->bitwuzla();
+    auto bitwuzla = parser->bitwuzla();
     if (bitwuzla != nullptr)
     {
       auto stats = bitwuzla->statistics();
-      stats.merge(g_parser->statistics());
+      stats.merge(parser->statistics());
       for (auto& [name, val] : stats)
       {
         std::cout << name << ": " << val << std::endl;
@@ -71,51 +62,45 @@ timeout_reached()
 }
 
 void
-timeout(uint64_t time_limit)
+wait_for_time_limit(std::stop_token stop_token,
+                    uint64_t time_limit,
+                    bitwuzla::parser::Parser* parser)
 {
-  std::unique_lock<std::mutex> lock(cv_m);
-  // Use the predicate overload so that (1) a spurious wakeup does not silently
-  // cancel the time limit and (2) a notify_all() issued by reset_time_limit()
-  // before we start waiting is not lost. wait_for() returns false only if the
-  // timeout expired while 'done' is still false, i.e., on a genuine timeout.
-  if (!cv.wait_for(lock, time_limit * 1ms, [] { return done; }))
+  // Only this thread waits on the condition variable. It is woken up by a
+  // stop request (cancellation), which wait_for() handles together with
+  // spurious wakeups, and otherwise returns when the time limit is reached.
+  std::mutex mutex;
+  std::condition_variable_any cv;
+  std::unique_lock<std::mutex> lock(mutex);
+  cv.wait_for(lock, stop_token, std::chrono::milliseconds(time_limit), [] {
+    return false;
+  });
+  if (!stop_token.stop_requested())
   {
-    timeout_reached();
+    timeout_reached(parser);
   }
 }
 
-void
-set_time_limit(uint64_t time_limit)
+}  // namespace
+
+TimeLimit::TimeLimit(uint64_t time_limit, bitwuzla::parser::Parser* parser)
 {
   if (time_limit > 0)
   {
-    {
-      std::lock_guard<std::mutex> lock(cv_m);
-      done = false;
-    }
-    time_limit_set = true;
-    std::thread t(timeout, time_limit);
-    t.detach();
+    d_thread = std::jthread([time_limit, parser](std::stop_token stop_token) {
+      wait_for_time_limit(stop_token, time_limit, parser);
+    });
   }
 }
 
 void
-reset_time_limit()
+TimeLimit::cancel()
 {
-  if (time_limit_set)
+  if (d_thread.joinable())
   {
-    {
-      std::lock_guard<std::mutex> lock(cv_m);
-      done = true;
-    }
-    cv.notify_all();
+    d_thread.request_stop();
+    d_thread.join();
   }
-}
-
-void
-print_statistics_time_limit(bitwuzla::parser::Parser* parser)
-{
-  g_parser = parser;
 }
 
 }  // namespace bzla::main

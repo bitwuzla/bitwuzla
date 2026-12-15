@@ -31,7 +31,6 @@ main(int32_t argc, char* argv[])
 
   try
   {
-    set_time_limit(main_options.time_limit);
     options.set(args);
 
     if (main_options.print_unsat_core)
@@ -48,14 +47,15 @@ main(int32_t argc, char* argv[])
     bitwuzla::parser::Parser parser(
         tm, options, main_options.language, &std::cout);
     parser.configure_auto_print_model(main_options.print_model);
-    if (main_options.print_statistics)
-    {
-      print_statistics_time_limit(&parser);
-    }
+    // Declared after the parser, which it accesses when the time limit is
+    // reached, so that it is destroyed (and cancelled) first. This also cancels
+    // the time limit if parsing throws, before the error is reported.
+    TimeLimit time_limit(main_options.time_limit,
+                         main_options.print_statistics ? &parser : nullptr);
     parser.parse(
         main_options.infile_name,
         main_options.print || main_options.pp_only || main_options.parse_only);
-    reset_time_limit();
+    time_limit.cancel();
     auto bitwuzla = parser.bitwuzla();
 
     if (main_options.pp_only)

@@ -1,0 +1,1 @@
+regress/options/time_limit_parse_error.smt2:5:24: upper index '15' too high for bit-vector of size 12 as argument to 'extract'
