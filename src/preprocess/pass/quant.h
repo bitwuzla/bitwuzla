@@ -102,25 +102,26 @@ class PassQuant : public PreprocessingPass
    */
   Node eliminate(const Node& node);
   /**
-   * Helper for eliminate. Try to compute an unconditional inverse for an
-   * equalite a = b in `body` where `var` occurs in either a or b.
+   * Helper for eliminate. Try to compute an unconditional inverse for `var`
+   * w.r.t. a non-negated equality a = b in the body of a quantifier, where
+   * `var` occurs in either a or b.
    *
    * Given a formula (forall x. (or (not A) B)), if we find a non-negated
    * equality x = t in A  and x does not occur in t, we can replace the body
    * C with C[x/t]. This is also referred to as destructive equality resolution
    * (DER) in the literature.
    *
-   * If x is a bit-vector variable, we can generalize by means of inverse
-   * computation: if we find a non-negated equality a = b in A (where x appears
-   * in either a or b) and can derive an inverse x = t for this equality and x
-   * does not occur in t, we can replace the body C with C[x/t].
+   * If x is a Boolean or bit-vector variable, we can generalize by means of
+   * inverse computation: if we find a non-negated equality a = b in A (where x
+   * appears in either a or b) and can derive an inverse x = t for this equality
+   * and x does not occur in t, we can replace the body C with C[x/t].
    *
-   * @param body The body of a quantifer to process.
-   * @param var  The quantified variable of the quantifier.
+   * @param eq  A non-negated equality in the body of the quantifier.
+   * @param var The quantified variable of the quantifier, must occur in `eq`.
    * @return The unconditional inverse, if there is one, and a null node
    *         otherwise.
    */
-  Node find_inverse(const Node& body, const Node& var, bool negated = true);
+  Node find_inverse(const Node& eq, const Node& var);
 
   /**
    * Determine whether given node has free variables.

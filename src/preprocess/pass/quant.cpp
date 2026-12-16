@@ -400,32 +400,11 @@ PassQuant::has_free_vars(const Node& node) const
 }
 
 Node
-PassQuant::find_inverse(const Node& body, const Node& var, bool negated)
+PassQuant::find_inverse(const Node& eq, const Node& var)
 {
   util::Timer timer(d_stats.time_inv_elim_find_inv);
 
-  Node cur  = body;
-  Kind kind = cur.kind();
-
-  while (kind == Kind::NOT)
-  {
-    cur     = cur[0];
-    kind    = cur.kind();
-    negated = !negated;
-  }
-
-  if (kind == Kind::AND && !negated)
-  {
-    for (const Node& c : cur)
-    {
-      Node n = find_inverse(c, var, negated);
-      if (!n.is_null())
-      {
-        return n;
-      }
-    }
-    return Node();
-  }
+  assert(eq.kind() == Kind::EQUAL);
 
   // Given a formula (forall x. (or (not A) B)), if we find a non-negated
   // equality x = t in A  and x does not occur in t, we can replace the body
@@ -439,21 +418,18 @@ PassQuant::find_inverse(const Node& body, const Node& var, bool negated)
   //
   // Note that we prefer (the cheaper) DER over inverse computation.
 
-  if (kind == Kind::EQUAL && !negated)
+  if (eq[0] == var || eq[1] == var)
   {
-    if (cur[0] == var || cur[1] == var)
+    const Node& t = eq[0] == var ? eq[1] : eq[0];
+    return utils::has_x(t, var) ? Node() : t;
+  }
+  if (var.type().is_bv() || var.type().is_bool())
+  {
+    auto [inv, conds] = d_bv_inverter.invert(eq, var);
+    assert(!utils::has_x(inv, var));
+    if (!inv.is_null() && conds.empty())
     {
-      const Node& t = cur[0] == var ? cur[1] : cur[0];
-      return utils::has_x(t, var) ? Node() : t;
-    }
-    if ((var.type().is_bv() || var.type().is_bool()) && utils::has_x(cur, var))
-    {
-      auto [inv, conds] = d_bv_inverter.invert(cur, var);
-      assert(!utils::has_x(inv, var));
-      if (!inv.is_null() && conds.empty())
-      {
-        return inv;
-      }
+      return inv;
     }
   }
   return Node();
@@ -537,19 +513,67 @@ PassQuant::eliminate(const Node& node)
   {
     std::vector<std::pair<Node, Node>> inverses;  // innermost variable first
     std::unordered_set<Node> candidates;
-    for (size_t i = 0, n = vars.size(); i < n; ++i)
     {
-      const Node& var = vars[n - i - 1];
-      if (eliminated.find(var) != eliminated.end())
+      std::unordered_set<Node> remaining;
+      for (const Node& var : vars)
       {
-        continue;
+        if (eliminated.find(var) == eliminated.end())
+        {
+          remaining.insert(var);
+        }
       }
-      Node inv = find_inverse(body, var);
-      if (!inv.is_null())
+      // Determine the inverse of each variable w.r.t. the first non-negated
+      // equality (in depth-first order) it occurs in that yields an inverse.
+      // We only consider the equalities a variable occurs in, which avoids
+      // traversing all equalities for each variable, and stop as soon as all
+      // variables have an inverse.
+      std::unordered_map<Node, Node> invs;
+      std::unordered_set<Node> cache;  // visited non-negated nodes
+      // We start with negated = true, see above.
+      std::vector<std::pair<Node, bool>> visit{{body, true}};
+      while (!visit.empty() && !remaining.empty())
       {
-        assert(!utils::has_x(inv, var));
-        inverses.emplace_back(var, inv);
-        candidates.insert(var);
+        auto [cur, negated] = visit.back();
+        visit.pop_back();
+        while (cur.kind() == Kind::NOT)
+        {
+          cur     = cur[0];
+          negated = !negated;
+        }
+        if (negated || !cache.insert(cur).second)
+        {
+          continue;
+        }
+        if (cur.kind() == Kind::AND)
+        {
+          for (const Node& c : cur)
+          {
+            visit.emplace_back(c, false);
+          }
+        }
+        else if (cur.kind() == Kind::EQUAL)
+        {
+          for (const Node& var : collect_vars(cur, remaining))
+          {
+            Node inv = find_inverse(cur, var);
+            if (!inv.is_null())
+            {
+              assert(!utils::has_x(inv, var));
+              invs.emplace(var, inv);
+              remaining.erase(var);
+            }
+          }
+        }
+      }
+      for (size_t i = 0, n = vars.size(); i < n; ++i)
+      {
+        const Node& var = vars[n - i - 1];
+        auto it         = invs.find(var);
+        if (it != invs.end())
+        {
+          inverses.emplace_back(var, it->second);
+          candidates.insert(var);
+        }
       }
     }
     if (inverses.empty())

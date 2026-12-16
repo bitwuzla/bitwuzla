@@ -1100,4 +1100,64 @@ TEST_F(TestPassQuant, eliminate_cyclic_inverses)
   ASSERT_FALSE(node::utils::has_x(res, bound == x ? y : x));
 }
 
+TEST_F(TestPassQuant, eliminate_der_var_in_term)
+{
+  Node c = d_nm.mk_const(d_bv2, "c");
+  Node x = d_nm.mk_var(d_bv2, "x");
+
+  // (forall x. (=> (= x (bvshl c x)) (bvule x c)))
+  // x is an operand of the equality but also occurs in the other operand, thus
+  // DER does not apply. Inverse computation is not attempted.
+  d_as.push_back(d_nm.mk_node(
+      Kind::FORALL,
+      {x,
+       d_nm.mk_node(
+           Kind::IMPLIES,
+           {d_nm.mk_node(Kind::EQUAL, {x, d_nm.mk_node(Kind::BV_SHL, {c, x})}),
+            d_nm.mk_node(Kind::BV_ULE, {x, c})})}));
+  preprocess::AssertionVector assertions(d_as.view());
+  d_pass.apply(assertions);
+
+  ASSERT_EQ(assertions[0].kind(), Kind::FORALL);
+  ASSERT_EQ(assertions[0][0], x);
+  ASSERT_EQ(d_env.statistics().new_or_get_stat<uint64_t>(
+                "preprocess::quant::num_inv_elim"),
+            0);
+}
+
+TEST_F(TestPassQuant, eliminate_der_var_in_term_next_equality)
+{
+  Node c = d_nm.mk_const(d_bv2, "c");
+  Node d = d_nm.mk_const(d_bv2, "d");
+  Node x = d_nm.mk_var(d_bv2, "x");
+
+  // (forall x. (=> (and (= d x) (= x (bvshl c x))) (bvule x c)))
+  // The rewriter orders the children of commutative nodes by id and the
+  // equalities are visited from right to left, i.e., (= x (bvshl c x)) is
+  // visited first. It does not yield an inverse for x (see test
+  // eliminate_der_var_in_term), but (= d x) does: x = d.
+  Node eq_d = d_nm.mk_node(Kind::EQUAL, {d, x});
+  Node eq_shl =
+      d_nm.mk_node(Kind::EQUAL, {x, d_nm.mk_node(Kind::BV_SHL, {c, x})});
+  ASSERT_LT(eq_d.id(), eq_shl.id());
+  d_as.push_back(
+      d_nm.mk_node(Kind::FORALL,
+                   {x,
+                    d_nm.mk_node(Kind::IMPLIES,
+                                 {d_nm.mk_node(Kind::AND, {eq_d, eq_shl}),
+                                  d_nm.mk_node(Kind::BV_ULE, {x, c})})}));
+  preprocess::AssertionVector assertions(d_as.view());
+  d_pass.apply(assertions);
+
+  ASSERT_EQ(
+      assertions[0],
+      d_env.rewriter().rewrite(d_nm.mk_node(
+          Kind::IMPLIES,
+          {d_nm.mk_node(Kind::EQUAL, {d, d_nm.mk_node(Kind::BV_SHL, {c, d})}),
+           d_nm.mk_node(Kind::BV_ULE, {d, c})})));
+  ASSERT_EQ(d_env.statistics().new_or_get_stat<uint64_t>(
+                "preprocess::quant::num_inv_elim"),
+            1);
+}
+
 }  // namespace bzla::test
