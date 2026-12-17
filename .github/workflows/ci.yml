@@ -253,6 +253,13 @@ jobs:
             mingw-w64-x86_64-ninja \
             mingw-w64-x86_64-python \
             mingw-w64-x86_64-python-pytest
+          # Since GMP 6.3.0-3, gmp.h declares GMP's functions dllimport unless
+          # GMP_STATICLIB is defined. MPFR 4.2.2-4 was built against it without
+          # GMP_STATICLIB, so its libmpfr.a cannot be linked statically
+          # (undefined __imp___gmpn_*, msys2/MINGW-packages#34371). Pin the
+          # previous build, which links statically against GMP 6.3.0-3.
+          pacman -U --noconfirm \
+            https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-mpfr-4.2.2-3-any.pkg.tar.zst
 
       - name: Checkout
         uses: actions/checkout@v5
