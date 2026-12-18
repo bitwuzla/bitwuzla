@@ -1084,6 +1084,83 @@ RewriteRule<RewriteRuleKind::EQUAL_BV_SUB>::_apply(Rewriter& rewriter,
 }
 
 /**
+ * Reuse a two-limb implementation when comparing it to a widened product.
+ * Do not introduce new multipliers: all four half-width products must
+ * already occur on the other side of the equality.
+ */
+template <>
+Node
+RewriteRule<RewriteRuleKind::EQUAL_BV_MUL_LIMBS>::_apply(Rewriter& rewriter,
+                                                         const Node& node)
+{
+  size_t idx      = node[0].kind() == Kind::BV_MUL ? 0 : 1;
+  const Node& mul = node[idx];
+  const Node& rhs = node[1 - idx];
+  if (mul.kind() != Kind::BV_MUL || rhs.kind() != Kind::BV_CONCAT)
+  {
+    return node;
+  }
+  uint64_t width = mul.type().bv_size();
+  auto widened = [width](const Node& n) {
+    return n.kind() == Kind::BV_CONCAT && n[0].is_value()
+           && n[0].value<BitVector>().is_zero()
+           && n[1].type().bv_size() == width / 2;
+  };
+  if (width % 4 || !widened(mul[0]) || !widened(mul[1]))
+  {
+    return node;
+  }
+
+  // Look only through the operations used to assemble the result, and
+  // bound the work even for large shared DAGs.
+  node::node_ref_vector visit{rhs};
+  node::unordered_node_ref_set seen;
+  while (!visit.empty() && seen.size() < 64)
+  {
+    const Node& cur = visit.back();
+    visit.pop_back();
+    if (seen.insert(cur).second
+        && (cur.kind() == Kind::BV_ADD || cur.kind() == Kind::BV_CONCAT
+            || cur.kind() == Kind::BV_EXTRACT))
+    {
+      visit.insert(visit.end(), cur.begin(), cur.end());
+    }
+  }
+
+  uint64_t k = width / 4;
+  auto limb  = [&](const Node& n, uint64_t lo) {
+    Node part = rewriter.mk_node(Kind::BV_EXTRACT, {n[1]}, {lo + k - 1, lo});
+    return rewriter.mk_node(Kind::BV_ZERO_EXTEND, {part}, {k});
+  };
+  Node p[2][2];
+  for (uint64_t i = 0; i < 2; ++i)
+  {
+    for (uint64_t j = 0; j < 2; ++j)
+    {
+      Node t = rewriter.mk_node(
+          Kind::BV_MUL, {limb(mul[0], i * k), limb(mul[1], j * k)});
+      if (!seen.count(t))
+      {
+        return node;
+      }
+      p[i][j] = rewriter.mk_node(Kind::BV_ZERO_EXTEND, {t}, {2 * k});
+    }
+  }
+
+  // Each k x k product is exact in 2k bits. Add the cross terms only
+  // after widening to 4k bits to preserve the carry.
+  auto shift = [&](const Node& n, uint64_t amount) {
+    Node v = rewriter.nm().mk_value(BitVector::from_ui(width, amount));
+    return rewriter.mk_node(Kind::BV_SHL, {n, v});
+  };
+  Node cross = rewriter.mk_node(Kind::BV_ADD, {p[0][1], p[1][0]});
+  Node high = rewriter.mk_node(
+      Kind::BV_ADD, {shift(cross, k), shift(p[1][1], 2 * k)});
+  Node sum = rewriter.mk_node(Kind::BV_ADD, {p[0][0], high});
+  return rewriter.mk_node(Kind::EQUAL, {sum, rhs});
+}
+
+/**
  * match: (= (bvmul (bvudiv a b) b) zero)
  * result: (or (= b zero) (bvugt b a))
  */
