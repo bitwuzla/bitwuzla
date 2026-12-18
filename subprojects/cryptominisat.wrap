@@ -1,9 +1,9 @@
 [wrap-file]
-directory = cryptominisat-5.11.21
+directory = cryptominisat-release-v5.18.1
 
-source_url = https://github.com/msoos/cryptominisat/archive/5.11.21.tar.gz
-source_filename = cryptominisat-5.11.21.tar.gz
-source_hash = 288fd53d801909af797c72023361a75af3229d1806dbc87a0fcda18f5e03763b
+source_url = https://github.com/msoos/cryptominisat/archive/refs/tags/release/v5.18.1.tar.gz
+source_filename = cryptominisat-5.18.1.tar.gz
+source_hash = 4ab7054aa1821e34badd0954fc352110bed1403de34d23066fb61321f0e5315b
 
 patch_directory = cryptominisat
 

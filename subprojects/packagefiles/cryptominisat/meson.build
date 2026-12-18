@@ -1,9 +1,9 @@
 project('cryptominisat5',
   ['c', 'cpp'],
-  version: '5.11.21',
+  version: '5.18.1',
   license: 'mit',
   default_options: [
-    'cpp_std=c++17',
+    'cpp_std=c++20',
     'buildtype=release',
     'default_library=static',
     'b_ndebug=if-release',

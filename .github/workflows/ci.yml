@@ -1,9 +1,13 @@
 on: [push, pull_request]
 name: CI
+permissions:
+  contents: read
 
 jobs:
   update-latest:
     name: Update latest tag
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     concurrency:
       group: update-latest
@@ -96,7 +100,6 @@ jobs:
     runs-on: ubuntu-latest
     environment: crates-io
     permissions:
-      contents: read
       id-token: write
     steps:
       - name: Checkout
@@ -139,7 +142,11 @@ jobs:
 
   build:
     needs: [update-latest]
+    permissions:
+      packages: write
+      contents: write
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, ubuntu-24.04-arm]
         name: [
@@ -181,6 +188,7 @@ jobs:
             os: ubuntu-latest
             config: --testing --unit-testing --python --cryptominisat --kissat
             env: CC="ccache clang" CXX="ccache clang++"
+            package-name: Bitwuzla-Clang-Linux-x86_64
 
           # Also tests the Rust bindings, against the shared library in build/.
           - name: debug-clang
@@ -197,8 +205,9 @@ jobs:
 
           - name: release-win64
             os: windows-latest
-            package-name: Bitwuzla-Win64-x86_64
+            config: --python
             shell: msys2 {0}
+            package-name: Bitwuzla-Win64-x86_64
 
     name: ${{ matrix.os }}:${{ matrix.name }}
     runs-on: ${{ matrix.os }}
