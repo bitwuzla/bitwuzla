@@ -2741,6 +2741,23 @@ TEST_F(TestRewriterBv, bv_udiv_ite)
 TEST_F(TestRewriterBv, bv_ult_special_const)
 {
   constexpr RewriteRuleKind kind = RewriteRuleKind::BV_ULT_SPECIAL_CONST;
+  // Unsigned quotient compared with a power of two. The divisor is
+  // unconstrained, including zero.
+  {
+    Node q = d_nm.mk_node(Kind::BV_UDIV, {d_bv4_a, d_bv4_b});
+    for (uint64_t k = 0; k < 4; ++k)
+    {
+      Node bound = d_nm.mk_value(BitVector::from_ui(4, 1u << k));
+      Node shift = d_nm.mk_value(BitVector::from_ui(4, k));
+      Node cmp   = d_nm.mk_node(Kind::BV_ULT, {q, bound});
+      test_rule<kind>(cmp);
+      Node lhs = d_nm.mk_node(Kind::BV_SHR, {d_bv4_a, shift});
+      Node expected = d_nm.mk_node(Kind::BV_ULT, {lhs, d_bv4_b});
+      test_rewrite(cmp, d_rewriter.rewrite(expected));
+    }
+    test_rule_does_not_apply<kind>(d_nm.mk_node(
+        Kind::BV_ULT, {q, d_nm.mk_value(BitVector::from_ui(4, 3))}));
+  }
   ////// special const 0
   {
     //// applies
