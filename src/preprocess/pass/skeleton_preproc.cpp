@@ -13,7 +13,10 @@
 #include "preprocess/pass/skeleton_preproc.h"
 
 #include <cadical/cadical.hpp>
+#include <algorithm>
 #include <memory>
+#include <unordered_map>
+#include <unordered_set>
 
 #include "bitblast/aig/aig_cnf.h"
 #include "env.h"
@@ -86,6 +89,84 @@ PassSkeletonPreproc::PassSkeletonPreproc(
 
 PassSkeletonPreproc::~PassSkeletonPreproc() {}
 
+// Each nonzero w-bit mask needs a set bit. Pairwise disjoint masks
+// cannot share that bit, so a clique of size w + 1 is inconsistent.
+static bool
+has_disjoint_conflict(const std::vector<Node>& assertions)
+{
+  auto compared_to_zero = [](const Node& eq) -> Node {
+    if (eq.kind() == Kind::EQUAL && eq[0].type().is_bv())
+    {
+      for (size_t i = 0; i < 2; ++i)
+      {
+        if (eq[i].is_value() && eq[i].value<BitVector>().is_zero())
+        {
+          return eq[1 - i];
+        }
+      }
+    }
+    return Node();
+  };
+
+  std::unordered_map<Node, std::unordered_set<Node>> neighbors;
+  std::vector<Node> masks;
+  for (const Node& a : assertions)
+  {
+    if (a.kind() == Kind::NOT)
+    {
+      Node mask = compared_to_zero(a[0]);
+      if (!mask.is_null() && neighbors.try_emplace(mask).second)
+      {
+        masks.push_back(mask);
+      }
+    }
+  }
+  if (masks.size() < 2)
+  {
+    return false;
+  }
+  for (const Node& a : assertions)
+  {
+    Node term = compared_to_zero(a);
+    if (term.is_null() || term.kind() != Kind::BV_AND)
+    {
+      continue;
+    }
+    auto x = neighbors.find(term[0]);
+    auto y = neighbors.find(term[1]);
+    if (x != neighbors.end() && y != neighbors.end())
+    {
+      x->second.insert(term[1]);
+      y->second.insert(term[0]);
+    }
+  }
+
+  // Try one greedy clique per width in assertion order. Only consider
+  // vertices with enough neighbors, so the work is linear in the graph.
+  std::unordered_map<uint64_t, std::vector<Node>> cliques;
+  for (const Node& mask : masks)
+  {
+    uint64_t width = mask.type().bv_size();
+    const auto& adj = neighbors.at(mask);
+    if (adj.size() < width)
+    {
+      continue;
+    }
+    auto& clique = cliques[width];
+    if (std::all_of(clique.begin(), clique.end(), [&](const Node& n) {
+          return adj.count(n);
+        }))
+    {
+      clique.push_back(mask);
+      if (clique.size() > width)
+      {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 void
 PassSkeletonPreproc::apply(AssertionVector& assertions)
 {
@@ -127,6 +208,12 @@ PassSkeletonPreproc::apply(AssertionVector& assertions)
   // No new assertions encoded
   if (_assertions.empty())
   {
+    return;
+  }
+
+  if (has_disjoint_conflict(_assertions))
+  {
+    assertions.push_back(d_env.nm().mk_value(false), Node());
     return;
   }
 
