@@ -1049,6 +1049,73 @@ RewriteRule<RewriteRuleKind::EQUAL_BV_CONCAT>::_apply(Rewriter& rewriter,
 }
 
 /**
+ * Match c = (generate | (propagate & c)) << 1 after shift elimination.
+ * For addition, generate = x & y and propagate = x ^ y.
+ * For subtraction, generate = ~x & y and propagate = ~(x ^ y).
+ *
+ * The low zero fixes the incoming carry/borrow. Each successive bit of c
+ * is then determined by lower bits. Thus the recurrence is equivalent to
+ * (x ^ y) ^ c = x +/- y, modulo the original width.
+ */
+template <>
+Node
+RewriteRule<RewriteRuleKind::EQUAL_BV_CARRY>::_apply(Rewriter& rewriter,
+                                                     const Node& node)
+{
+  for (size_t i = 0; i < 2; ++i)
+  {
+    const Node& c = node[i];
+    const Node& s = node[1 - i];
+    if (s.kind() != Kind::BV_CONCAT || !s[1].is_value()
+        || s[1].type().bv_size() != 1 || !s[1].value<BitVector>().is_zero()
+        || s[0].kind() != Kind::BV_EXTRACT || s[0].index(1) != 0
+        || s[0][0].type() != c.type())
+    {
+      continue;
+    }
+    Node parts[2];
+    if (!rewriter.is_bv_or(s[0][0], parts[0], parts[1])
+        || parts[0].kind() != Kind::BV_AND || parts[1].kind() != Kind::BV_AND)
+    {
+      continue;
+    }
+    for (size_t j = 0; j < 2; ++j)
+    {
+      const Node& g = parts[j];
+      const Node& p = parts[1 - j];
+      if (p[0] != c && p[1] != c)
+      {
+        continue;
+      }
+      const Node& prop = p[p[0] == c ? 1 : 0];
+      bool sub         = prop.is_inverted();
+      const Node& xy   = sub ? prop[0] : prop;
+      if (xy.kind() != Kind::BV_XOR)
+      {
+        continue;
+      }
+      for (size_t k = 0; k < 2; ++k)
+      {
+        const Node& x = xy[k];
+        const Node& y = xy[1 - k];
+        if (g[0] != y && g[1] != y)
+        {
+          continue;
+        }
+        const Node& a = g[g[0] == y ? 1 : 0];
+        if (sub ? rewrite::utils::is_inverted_of(a, x) : a == x)
+        {
+          Node lhs = rewriter.mk_node(Kind::BV_XOR, {xy, c});
+          Node rhs = rewriter.mk_node(sub ? Kind::BV_SUB : Kind::BV_ADD, {x, y});
+          return rewriter.mk_node(Kind::EQUAL, {lhs, rhs});
+        }
+      }
+    }
+  }
+  return node;
+}
+
+/**
  * match:  (= (bvsub a b) c)
  * result: (= (bvadd b c) a)
  */

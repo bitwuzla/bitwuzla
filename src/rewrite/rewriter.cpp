@@ -1211,6 +1211,7 @@ Rewriter::rewrite_eq(const Node& node)
     // this is important for the Sage benchmark TODO
     //BZLA_APPLY_RW_RULE(EQUAL_BV_CONCAT);
     BZLA_APPLY_RW_RULE(EQUAL_BV_SUB);
+    BZLA_APPLY_RW_RULE(EQUAL_BV_CARRY);
     BZLA_APPLY_RW_RULE(EQUAL_BV_MUL_UDIV_ZERO);
     BZLA_APPLY_RW_RULE(EQUAL_EQUAL_CONST_BV1);
     BZLA_APPLY_RW_RULE(EQUAL_ITE_SAME);
@@ -2184,6 +2185,7 @@ operator<<(std::ostream& out, RewriteRuleKind kind)
     CASE(EQUAL_BV_ADD_ADD);
     CASE(EQUAL_BV_CONCAT);
     CASE(EQUAL_BV_SUB);
+    CASE(EQUAL_BV_CARRY);
     CASE(EQUAL_BV_MUL_UDIV_ZERO);
     CASE(EQUAL_ITE_SAME);
     CASE(EQUAL_ITE_INVERTED);
