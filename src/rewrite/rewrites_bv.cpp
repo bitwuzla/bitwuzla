@@ -2683,6 +2683,9 @@ RewriteRule<RewriteRuleKind::BV_UDIV_ITE>::_apply(Rewriter& rewriter,
  * match:  (bvult a (_ bv1 N))
  * result: (= a (_ bv0 N))
  *
+ * match:  (bvult (bvudiv a b) 2^k)
+ * result: (bvult (bvlshr a k) b)
+ *
  * match:  (bvult a (not (_ bv0 N)))
  * result: (distinct a (not (_ bv0 N)))
  */
@@ -2711,6 +2714,16 @@ RewriteRule<RewriteRuleKind::BV_ULT_SPECIAL_CONST>::_apply(Rewriter& rewriter,
     if (value1.is_zero())
     {
       return rewriter.nm().mk_value(false);
+    }
+    if (node[0].kind() == Kind::BV_UDIV && value1.is_power_of_two())
+    {
+      // For b > 0, both comparisons say a < b * 2^k over the integers.
+      // For b = 0, bvudiv yields all ones and both comparisons are false.
+      Node shift = rewriter.nm().mk_value(
+          BitVector::from_ui(value1.size(), value1.count_trailing_zeros()));
+      return rewriter.mk_node(
+          Kind::BV_ULT,
+          {rewriter.mk_node(Kind::BV_SHR, {node[0][0], shift}), node[0][1]});
     }
     if (value1.is_one())
     {
