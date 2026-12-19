@@ -393,6 +393,8 @@ tests_smt2 = [
   ['preprocess/array/regrembeddedconstraint8.btor.smt2', ['-rwl=0']],
   ['preprocess/array/regrembeddedconstraint8.btor.smt2', ['-rwl=1']],
   ['preprocess/array/regrembeddedconstraint8.btor.smt2'],
+  ['preprocess/bv/disjoint.smt2'],
+  ['preprocess/bv/disjoint_missing.smt2'],
   ['preprocess/bv/normaddneg0.btor.smt2'],
   ['preprocess/bv/normaddneg1.btor.smt2'],
   ['preprocess/bv/normaddneg2.btor.smt2'],
