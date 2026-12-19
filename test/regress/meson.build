@@ -397,6 +397,8 @@ tests_smt2 = [
   ['preprocess/bv/normaddneg1.btor.smt2'],
   ['preprocess/bv/normaddneg2.btor.smt2'],
   ['preprocess/bv/normaddneg3.btor.smt2'],
+  ['preprocess/bv/limbs_missing-carry.smt2'],
+  ['preprocess/bv/limbs_mul.smt2'],
   ['preprocess/bv/normalize-bench_1194.smt2'],
   ['preprocess/bv/normalize-predicate_961.smt2'],
   ['preprocess/bv/regrembeddedconstraint11.btor.smt2', ['-rwl=0']],
