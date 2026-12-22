@@ -349,20 +349,32 @@ _rw_bv_add_srem_sdiv(Rewriter& rewriter,
                      const Node& b,
                      const Node& sdiv)
 {
+  if (b.is_value())
+  {
+    const BitVector& bv = b.value<BitVector>();
+    if (bv.is_power_of_two() && !bv.is_one() && !bv.is_min_signed())
+    {
+      return Node();
+    }
+  }
   // The eliminated (bvsdiv a b) is an ite that negates the quotient of the
   // absolute values of its operands iff their signs differ, i.e., it is of the
   // form (ite c q (bvneg q)). If the signs are already known, it is rewritten
   // to a bvudiv term over the absolute values of the operands, which we do not
   // match here (BV_ADD_UREM only matches bvudiv terms over a and b).
-  if (sdiv.kind() != Kind::ITE)
+  Node sdiv_inner;
+  if (sdiv.kind() != Kind::ITE
+      && !(rewriter.is_bv_neg(sdiv, sdiv_inner)
+           && sdiv_inner.kind() == Kind::ITE))
   {
     return Node();
   }
   // Matching this shape first avoids constructing (bvsdiv a b) for candidates
   // that cannot match.
+  const Node& ite = sdiv.kind() == Kind::ITE ? sdiv : sdiv_inner;
   Node quot;
-  if ((!rewriter.is_bv_neg(sdiv[1], quot) || quot != sdiv[2])
-      && (!rewriter.is_bv_neg(sdiv[2], quot) || quot != sdiv[1]))
+  if ((!rewriter.is_bv_neg(ite[1], quot) || quot != ite[2])
+      && (!rewriter.is_bv_neg(ite[2], quot) || quot != ite[1]))
   {
     return Node();
   }
@@ -386,6 +398,27 @@ _rw_bv_add_srem(Rewriter& rewriter, const Node& node, size_t idx)
   }
   if (mul.kind() != Kind::BV_MUL)
   {
+    // Handle (bvadd a (bvadd c (bvmul c (bvnot sdiv)))) == (bvadd a (bvmul (-c) sdiv))
+    if (!neg_mul && node[idx].kind() == Kind::BV_ADD)
+    {
+      const Node& ad = node[idx];
+      for (size_t k = 0; k < 2; ++k)
+      {
+        if (ad[k].is_value() && ad[1 - k].kind() == Kind::BV_MUL)
+        {
+          const Node& c = ad[k];
+          const Node& m = ad[1 - k];
+          const Node* inv_s = nullptr;
+          if (m[0] == c && m[1].is_inverted()) inv_s = &m[1];
+          else if (m[1] == c && m[0].is_inverted()) inv_s = &m[0];
+          if (inv_s != nullptr)
+          {
+            Node res = _rw_bv_add_srem_sdiv(rewriter, a, c, (*inv_s)[0]);
+            if (!res.is_null()) return res;
+          }
+        }
+      }
+    }
     return node;
   }
 
@@ -402,7 +435,7 @@ _rw_bv_add_srem(Rewriter& rewriter, const Node& node, size_t idx)
       // (bvadd a (bvneg (bvmul b (bvsdiv a b))))
       res = _rw_bv_add_srem_sdiv(rewriter, a, m, s);
     }
-    else if (s.kind() == Kind::ITE)
+    else
     {
       // (bvadd a (bvmul (bvneg b) (bvsdiv a b))), the negation of a value
       // divisor is folded into a value.
@@ -419,14 +452,14 @@ _rw_bv_add_srem(Rewriter& rewriter, const Node& node, size_t idx)
       {
         res = _rw_bv_add_srem_sdiv(rewriter, a, b, s);
       }
-    }
-    else
-    {
-      // (bvadd a (bvmul b (bvneg (bvsdiv a b))))
-      Node sdiv;
-      if (rewriter.is_bv_neg(s, sdiv))
+      if (res.is_null())
       {
-        res = _rw_bv_add_srem_sdiv(rewriter, a, m, sdiv);
+        // (bvadd a (bvmul b (bvneg (bvsdiv a b))))
+        Node sdiv;
+        if (rewriter.is_bv_neg(s, sdiv))
+        {
+          res = _rw_bv_add_srem_sdiv(rewriter, a, m, sdiv);
+        }
       }
     }
     if (!res.is_null())
@@ -1689,8 +1722,13 @@ RewriteRule<RewriteRuleKind::BV_EXTRACT_AND>::_apply(Rewriter& rewriter,
   bool inverted     = node[0].is_inverted();
   const Node& node0 = inverted ? node[0][0] : node[0];
 
+  auto is_extractable_and_child = [](const Node& n) {
+    const Node& inner = n.is_inverted() ? n[0] : n;
+    return is_const_val_extract(n) || inner.kind() == Kind::BV_CONCAT;
+  };
   if (node0.kind() == Kind::BV_AND
-      && (is_const_val_extract(node0[0]) || is_const_val_extract(node0[1])))
+      && (is_extractable_and_child(node0[0])
+          || is_extractable_and_child(node0[1])))
   {
     uint64_t u = node.index(0);
     uint64_t l = node.index(1);
@@ -2559,6 +2597,19 @@ RewriteRule<RewriteRuleKind::BV_UDIV_SPECIAL_CONST>::_apply(Rewriter& rewriter,
       Node shift_by = rewriter.nm().mk_value(
           BitVector::from_ui(value1.size(), value1.count_trailing_zeros()));
       return rewriter.mk_node(Kind::BV_SHR, {node[0], shift_by});
+    }
+    if (node[0].kind() == Kind::BV_MUL)
+    {
+      const Node& m0 = node[0][0];
+      const Node& m1 = node[0][1];
+      if (m0 == node[1] && m1.kind() == Kind::BV_UDIV && m1[1] == node[1])
+      {
+        return m1;
+      }
+      if (m1 == node[1] && m0.kind() == Kind::BV_UDIV && m0[1] == node[1])
+      {
+        return m0;
+      }
     }
   }
   return node;
@@ -3897,6 +3948,99 @@ RewriteRule<RewriteRuleKind::BV_SDIV_ELIM>::_apply(Rewriter& rewriter,
         Kind::BV_AND, {rewriter.invert_node(node[0]), node[1]}));
   }
 
+  // Exact fold: bvsdiv(bvmul(bvsdiv(x, c), c), c) == bvsdiv(x, c) for all literal c != 0
+  if (node[1].is_value())
+  {
+    const BitVector& val1 = node[1].value<BitVector>();
+    // Canonicalize bvsdiv(x, -c) == bvneg(bvsdiv(x, c)) for -c < 0, -c != INT_MIN.
+    if (val1.msb() && !val1.is_min_signed())
+    {
+      Node pos_c = rewriter.nm().mk_value(val1.bvneg());
+      return rewriter.mk_node(
+          Kind::BV_NEG,
+          {rewriter.mk_node(Kind::BV_SDIV, {node[0], pos_c})});
+    }
+    // Exact fold for positive non-power-of-two constants c:
+    //   bvsdiv(bvmul(bvsdiv(x, c), c), c) == bvsdiv(x, c)
+    //   bvsdiv(bvneg(bvmul(bvsdiv(x, c), c)), c) == bvneg(bvsdiv(x, c))
+    // Because c > 0 is not a power of two, c cannot divide 2^(w-1), so
+    // |bvsdiv(x, c) * c| <= 2^(w-1) - 1 and neither multiplication nor bvneg
+    // can overflow two's complement.
+    if (!val1.msb() && !val1.is_zero() && !val1.is_power_of_two())
+    {
+      Node arg0 = node[0];
+      bool neg_outer = false;
+      Node inner_neg;
+      if (rewriter.is_bv_neg(arg0, inner_neg) && inner_neg.kind() == Kind::BV_MUL)
+      {
+        arg0 = inner_neg;
+        neg_outer = true;
+      }
+      // Handle (-c) + (-c) * ~base == (-c) * (-base) == c * base
+      if (arg0.kind() == Kind::BV_ADD)
+      {
+        Node neg_c = rewriter.nm().mk_value(val1.bvneg());
+        const Node* mul_part = nullptr;
+        if (arg0[0] == neg_c && arg0[1].kind() == Kind::BV_MUL) mul_part = &arg0[1];
+        else if (arg0[1] == neg_c && arg0[0].kind() == Kind::BV_MUL) mul_part = &arg0[0];
+        if (mul_part != nullptr)
+        {
+          const Node* not_base = nullptr;
+          if ((*mul_part)[0] == neg_c && (*mul_part)[1].is_inverted()) not_base = &(*mul_part)[1];
+          else if ((*mul_part)[1] == neg_c && (*mul_part)[0].is_inverted()) not_base = &(*mul_part)[0];
+          if (not_base != nullptr)
+          {
+            const Node& base = (*not_base)[0];
+            if (base.kind() == Kind::ITE)
+            {
+              const Node& u = base[2];
+              if (u.kind() == Kind::BV_UDIV && u[1] == node[1]
+                  && u[0].kind() == Kind::ITE)
+              {
+                const Node& x = u[0][2];
+                if (rewriter.mk_node(Kind::BV_SDIV, {x, node[1]}) == base)
+                {
+                  return neg_outer ? rewriter.mk_node(Kind::BV_NEG, {base}) : base;
+                }
+              }
+            }
+          }
+        }
+      }
+      if (arg0.kind() == Kind::BV_MUL)
+      {
+        const Node* cand = nullptr;
+        if (arg0[0] == node[1]) cand = &arg0[1];
+        else if (arg0[1] == node[1]) cand = &arg0[0];
+        if (cand != nullptr)
+        {
+          Node base = *cand;
+          bool neg_cand = false;
+          if (rewriter.is_bv_neg(base, inner_neg))
+          {
+            base = inner_neg;
+            neg_cand = true;
+          }
+          if (base.kind() == Kind::ITE)
+          {
+            const Node& u = base[2];
+            if (u.kind() == Kind::BV_UDIV && u[1] == node[1]
+                && u[0].kind() == Kind::ITE)
+            {
+              const Node& x = u[0][2];
+              if (rewriter.mk_node(Kind::BV_SDIV, {x, node[1]}) == base)
+              {
+                return (neg_outer != neg_cand)
+                           ? rewriter.mk_node(Kind::BV_NEG, {base})
+                           : base;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
   // Extract MSB of operands
   const Node& sign0 =
       rewriter.mk_node(Kind::BV_EXTRACT, {node[0]}, {size - 1, size - 1});
@@ -4151,6 +4295,24 @@ RewriteRule<RewriteRuleKind::BV_SREM_ELIM>::_apply(Rewriter& rewriter,
   {
     return rewriter.mk_node(Kind::BV_AND,
                             {node[0], rewriter.invert_node(node[1])});
+  }
+
+  if (node[1].is_value())
+  {
+    const BitVector& val1 = node[1].value<BitVector>();
+    if (val1.msb() && !val1.is_min_signed())
+    {
+      return rewriter.mk_node(
+          Kind::BV_SREM,
+          {node[0], rewriter.nm().mk_value(val1.bvneg())});
+    }
+    if (val1.is_power_of_two() && !val1.is_one() && !val1.is_min_signed())
+    {
+      const Node& q = rewriter.mk_node(Kind::BV_SDIV, {node[0], node[1]});
+      return rewriter.mk_node(
+          Kind::BV_SUB,
+          {node[0], rewriter.mk_node(Kind::BV_MUL, {q, node[1]})});
+    }
   }
 
   NodeManager& nm = rewriter.nm();

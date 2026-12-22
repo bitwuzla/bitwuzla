@@ -514,6 +514,10 @@ PassNormalize::mk_node(Kind kind, const OccMap& occs)
       }
 
       BitVector bvc(size, occ.gmp_value(), true);
+      if (bvc.is_zero())
+      {
+        continue;
+      }
 
       if (node.is_value())
       {
@@ -811,6 +815,27 @@ PassNormalize::normalize_add(const Node& node,
         work.emplace_back(
             d_rewriter.mk_node(Kind::BV_EXTRACT, {cur[0][0]}, cur.indices()),
             -cur_occ);
+        continue;
+      }
+    }
+    // Canonicalize anti-symmetric ITE: ite(cond, u, -u) == -ite(cond, -u, u).
+    // Always orient so the un-negated branch is on the else side (cur[2]),
+    // unifying bvsdiv(x, -c) with -bvsdiv(x, c) after BV_SDIV_ELIM.
+    if (cur.kind() == Kind::ITE)
+    {
+      Node neg2;
+      if (d_rewriter.is_bv_neg(cur[2], neg2) && neg2 == cur[1])
+      {
+        Node flipped = d_rewriter.mk_node(Kind::ITE, {cur[0], cur[2], cur[1]});
+        occs[flipped] -= cur_occ;
+        continue;
+      }
+      // Also handle ite(not(cond), -u, u) -> -ite(cond, -u, u) when cond is inverted
+      Node neg1;
+      if (cur[0].is_inverted() && d_rewriter.is_bv_neg(cur[1], neg1) && neg1 == cur[2])
+      {
+        Node flipped = d_rewriter.mk_node(Kind::ITE, {cur[0][0], cur[1], cur[2]});
+        occs[flipped] -= cur_occ;
         continue;
       }
     }
@@ -1283,23 +1308,26 @@ PassNormalize::apply(AssertionVector& assertions)
 
   const std::vector<Node>* processed_assertions = &assertions_pass1;
   bool replace_assertions                       = false;
-  std::vector<Node> assertions_pass2;
-  // Compute scores for bit widths <= 64
+  std::vector<Node> assertions_pass2, assertions_pass3;
+  // Compute scores for bit widths <= 128
   if (d_enable_scoring && !inconsistent && to_process)
   {
     normalize_adders(assertions_pass1, assertions_pass2);
+    normalize_adders_linear(assertions_pass1, assertions_pass3);
 
     util::Timer timer(d_stats.time_score);
-    AigScore score_before, score_pass1, score_pass2;
+    AigScore score_before, score_pass1, score_pass2, score_pass3;
+    bool pass3_inconsistent = false;
     for (size_t i = 0, size = assertions.size(); i < size; ++i)
     {
-      // Only compute score if assertions differ
       if (assertions[i] != assertions_pass1[i]
-          || assertions[i] != assertions_pass2[i])
+          || assertions[i] != assertions_pass2[i]
+          || assertions[i] != assertions_pass3[i])
       {
         score_before.add(assertions[i]);
         score_pass1.add(d_env.rewriter().rewrite(assertions_pass1[i]));
         score_pass2.add(d_env.rewriter().rewrite(assertions_pass2[i]));
+        score_pass3.add(d_env.rewriter().rewrite(assertions_pass3[i]));
 
         if (assertions_pass2[i].is_value()
             && !assertions_pass2[i].value<bool>())
@@ -1307,38 +1335,47 @@ PassNormalize::apply(AssertionVector& assertions)
           inconsistent = true;
           break;
         }
+        if (assertions_pass3[i].is_value()
+            && !assertions_pass3[i].value<bool>())
+        {
+          inconsistent       = true;
+          pass3_inconsistent = true;
+          break;
+        }
       }
     }
 
     if (inconsistent)
     {
-      Log(1) << "Pass 2 inconsistent";
-      processed_assertions = &assertions_pass2;
+      Log(1) << (pass3_inconsistent ? "Pass 3 inconsistent" : "Pass 2 inconsistent");
+      processed_assertions = pass3_inconsistent ? &assertions_pass3 : &assertions_pass2;
     }
     else
     {
-      uint64_t size_before = 0, size_pass1 = 0, size_pass2 = 0;
-      // Incrementally compute AIG score until we know if pass1 or pass2 has
-      // a better score than the original assertions.
-      while (!score_before.done() || !score_pass1.done() || !score_pass2.done())
+      uint64_t size_before = 0, size_pass1 = 0, size_pass2 = 0, size_pass3 = 0;
+      while (!score_before.done() || !score_pass1.done() || !score_pass2.done()
+             || !score_pass3.done())
       {
         score_before.process();
         score_pass1.process();
         score_pass2.process();
+        score_pass3.process();
 
-        // Pass1 score computed and is better than original score.
         if (score_pass1.done() && score_pass1.score() < score_before.score())
         {
           ++d_stats.num_pass1_successful;
           break;
         }
-        // Pass2 score computed and is better than original score.
         if (score_pass2.done() && score_pass2.score() < score_before.score())
         {
           ++d_stats.num_pass2_successful;
           break;
         }
-        // Original score computed, none of the passes was better.
+        if (score_pass3.done() && score_pass3.score() < score_before.score())
+        {
+          ++d_stats.num_pass3_successful;
+          break;
+        }
         if (score_before.done())
         {
           break;
@@ -1347,17 +1384,24 @@ PassNormalize::apply(AssertionVector& assertions)
       size_before = score_before.score();
       size_pass1  = score_pass1.score();
       size_pass2  = score_pass2.score();
+      size_pass3  = score_pass3.score();
 
       Log(1) << "AIG size initial: " << size_before;
       Log(1) << "AIG size pass 1:  " << size_pass1;
       Log(1) << "AIG size pass 2:  " << size_pass2;
+      Log(1) << "AIG size pass 3:  " << size_pass3;
 
-      if (size_pass2 < size_pass1)
+      size_t size_after = size_pass1;
+      if (size_pass2 < size_after)
       {
+        size_after           = size_pass2;
         processed_assertions = &assertions_pass2;
       }
-
-      size_t size_after  = std::min(size_pass1, size_pass2);
+      if (size_pass3 < size_after)
+      {
+        size_after           = size_pass3;
+        processed_assertions = &assertions_pass3;
+      }
       replace_assertions = size_after < size_before;
     }
   }
@@ -1394,8 +1438,8 @@ PassNormalize::process(const Node& node)
     auto [it, inserted] = d_cache.emplace(cur, Node());
     if (inserted)
     {
-      // Do not use scoring for bit-vectors larger than 64.
-      if (d_enable_scoring && cur.type().is_bv() && cur.type().bv_size() > 64)
+      // Do not use scoring for bit-vectors larger than 128.
+      if (d_enable_scoring && cur.type().is_bv() && cur.type().bv_size() > 128)
       {
         d_enable_scoring = false;
         Log(1) << "Disable AIG scoring, found bit-vector of size "
@@ -1716,6 +1760,116 @@ PassNormalize::normalize_adders(const std::vector<Node>& assertions,
 }
 
 void
+PassNormalize::normalize_adders_linear(const std::vector<Node>& assertions,
+                                       std::vector<Node>& norm_assertions)
+{
+  util::Timer timer(d_stats.time_adder_chains);
+  NodeManager& nm = d_env.nm();
+  std::unordered_map<Node, Node> cache;
+  node_ref_vector visit(assertions.begin(), assertions.end());
+
+  auto build_canonical_sum = [&](uint64_t bv_size, const OccMap& occs) -> Node {
+    std::vector<std::pair<Node, BitVector>> terms;
+    BitVector cval = BitVector::mk_zero(bv_size);
+    for (const auto& [n, occ] : occs)
+    {
+      if (occ == util::Integer(0)) continue;
+      BitVector bvc(bv_size, occ.gmp_value(), true);
+      if (bvc.is_zero()) continue;
+      if (n.is_value())
+      {
+        cval.ibvadd(n.value<BitVector>().bvmul(bvc));
+      }
+      else
+      {
+        terms.emplace_back(n, std::move(bvc));
+      }
+    }
+    std::sort(terms.begin(), terms.end(), [](const auto& a, const auto& b) {
+      return a.first.id() < b.first.id();
+    });
+    Node res;
+    for (const auto& [n, bvc] : terms)
+    {
+      Node m = bvc.is_one()
+                   ? n
+                   : nm.mk_node(Kind::BV_MUL, {nm.mk_value(bvc), n});
+      res = res.is_null() ? m : nm.mk_node(Kind::BV_ADD, {res, m});
+    }
+    if (!cval.is_zero() || res.is_null())
+    {
+      Node cn = nm.mk_value(cval);
+      res = res.is_null() ? cn : nm.mk_node(Kind::BV_ADD, {res, cn});
+    }
+    return res;
+  };
+
+  while (!visit.empty())
+  {
+    const Node& cur     = visit.back();
+    auto [it, inserted] = cache.emplace(cur, Node());
+    if (inserted)
+    {
+      visit.insert(visit.end(), cur.begin(), cur.end());
+      continue;
+    }
+    if (it->second.is_null())
+    {
+      std::vector<Node> children;
+      children.reserve(cur.num_children());
+      for (const Node& ch : cur)
+      {
+        children.push_back(cache.at(ch));
+      }
+      // Rebuild using main rewriter only for non-linear ops; for BV_ADD / const*BV_MUL,
+      // build canonical expanded linear form directly so NORM_FACT_BV_ADD_MUL
+      // does not re-factor terms before cancellation.
+      Node rebuilt = utils::rebuild_node(nm, cur, children);
+      Kind rk = rebuilt.kind();
+      if (rk == Kind::BV_ADD
+          || (rk == Kind::BV_MUL
+              && (rebuilt[0].is_value() || rebuilt[1].is_value()))
+          || rk == Kind::BV_CONCAT)
+      {
+        Node r_norm = d_rewriter.rewrite(rebuilt);
+        if (r_norm.kind() == Kind::BV_ADD
+            || (r_norm.kind() == Kind::BV_MUL
+                && (r_norm[0].is_value() || r_norm[1].is_value())))
+        {
+          OccMap occs;
+          if (r_norm.kind() == Kind::BV_ADD)
+          {
+            compute_occurrences_add(r_norm, occs);
+          }
+          else
+          {
+            occs[r_norm] = util::Integer(1);
+          }
+          normalize_add(r_norm, occs, true, true);
+          remove_zero_occs(occs);
+          rebuilt = build_canonical_sum(r_norm.type().bv_size(), occs);
+        }
+        else
+        {
+          rebuilt = r_norm;
+        }
+      }
+      else
+      {
+        rebuilt = d_env.rewriter().rewrite(rebuilt);
+      }
+      it->second = rebuilt;
+    }
+    visit.pop_back();
+  }
+
+  for (const Node& a : assertions)
+  {
+    norm_assertions.push_back(d_env.rewriter().rewrite(cache.at(a)));
+  }
+}
+
+void
 PassNormalize::collect_adders(const std::vector<Node>& assertions,
                               std::map<Node, OccMap>& adders)
 {
@@ -1769,7 +1923,8 @@ PassNormalize::Statistics::Statistics(util::Statistics& stats,
       num_normalized_assertions(
           stats.new_stat<uint64_t>(prefix + "num_normalized_assertions")),
       num_pass1_successful(stats.new_stat<uint64_t>(prefix + "num_pass1")),
-      num_pass2_successful(stats.new_stat<uint64_t>(prefix + "num_pass2"))
+      num_pass2_successful(stats.new_stat<uint64_t>(prefix + "num_pass2")),
+      num_pass3_successful(stats.new_stat<uint64_t>(prefix + "num_pass3"))
 {
 }
 

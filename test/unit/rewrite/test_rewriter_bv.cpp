@@ -4220,6 +4220,67 @@ TEST_F(TestRewriterBv, bv_smulo_elim) { test_elim_rule_bv(Kind::BV_SMULO); }
 
 TEST_F(TestRewriterBv, bv_srem_elim) { test_elim_rule_bv(Kind::BV_SREM); }
 
+TEST_F(TestRewriterBv, bv_sdiv_srem_const_canon)
+{
+  const Node& a = d_bv4_a;
+  for (uint64_t u : {2u, 3u, 4u, 5u, 7u})
+  {
+    Node pos_c = d_nm.mk_value(BitVector::from_ui(4, u));
+    Node neg_c = d_nm.mk_value(BitVector::from_ui(4, u).bvneg());
+    ASSERT_EQ(d_rewriter.rewrite(d_nm.mk_node(Kind::BV_SDIV, {a, neg_c})),
+              d_rewriter.rewrite(d_nm.mk_node(
+                  Kind::BV_NEG, {d_nm.mk_node(Kind::BV_SDIV, {a, pos_c})})));
+    ASSERT_EQ(d_rewriter.rewrite(d_nm.mk_node(Kind::BV_SREM, {a, neg_c})),
+              d_rewriter.rewrite(d_nm.mk_node(Kind::BV_SREM, {a, pos_c})));
+  }
+  // Power-of-two bvsrem shares eliminated bvsdiv quotient
+  Node c2 = d_nm.mk_value(BitVector::from_ui(4, 2));
+  Node q2 = d_nm.mk_node(Kind::BV_SDIV, {a, c2});
+  ASSERT_EQ(d_rewriter.rewrite(d_nm.mk_node(Kind::BV_SREM, {a, c2})),
+            d_rewriter.rewrite(d_nm.mk_node(
+                Kind::BV_SUB, {a, d_nm.mk_node(Kind::BV_MUL, {q2, c2})})));
+}
+
+TEST_F(TestRewriterBv, bv_div_mul_div)
+{
+  const Node& a = d_bv4_a;
+  for (uint64_t u : {3u, 5u, 6u, 7u})
+  {
+    Node c  = d_nm.mk_value(BitVector::from_ui(4, u));
+    Node nc = d_nm.mk_value(BitVector::from_ui(4, u).bvneg());
+    // Signed positive divisor
+    Node sq = d_nm.mk_node(Kind::BV_SDIV, {a, c});
+    Node sm = d_nm.mk_node(Kind::BV_MUL, {sq, c});
+    ASSERT_EQ(d_rewriter.rewrite(d_nm.mk_node(Kind::BV_SDIV, {sm, c})),
+              d_rewriter.rewrite(sq));
+    ASSERT_EQ(d_rewriter.rewrite(
+                  d_nm.mk_node(Kind::BV_SDIV, {d_nm.mk_node(Kind::BV_NEG, {sm}), c})),
+              d_rewriter.rewrite(d_nm.mk_node(Kind::BV_NEG, {sq})));
+    // Signed negative divisor
+    Node nsq = d_nm.mk_node(Kind::BV_SDIV, {a, nc});
+    Node nsm = d_nm.mk_node(Kind::BV_MUL, {nsq, nc});
+    ASSERT_EQ(d_rewriter.rewrite(d_nm.mk_node(Kind::BV_SDIV, {nsm, nc})),
+              d_rewriter.rewrite(nsq));
+    // Unsigned non-power-of-two divisor
+    Node uq = d_nm.mk_node(Kind::BV_UDIV, {a, c});
+    Node um = d_nm.mk_node(Kind::BV_MUL, {uq, c});
+    ASSERT_EQ(d_rewriter.rewrite(d_nm.mk_node(Kind::BV_UDIV, {um, c})),
+              d_rewriter.rewrite(uq));
+  }
+}
+
+TEST_F(TestRewriterBv, bv_extract_and_concat)
+{
+  Node cat = d_nm.mk_node(Kind::BV_CONCAT, {d_bv4_a, d_bv4_b});
+  Node x8  = d_nm.mk_const(d_nm.mk_bv_type(8));
+  Node ext = d_nm.mk_node(
+      Kind::BV_EXTRACT, {d_nm.mk_node(Kind::BV_AND, {cat, x8})}, {3, 0});
+  Node exp = d_rewriter.rewrite(d_nm.mk_node(
+      Kind::BV_AND,
+      {d_bv4_b, d_nm.mk_node(Kind::BV_EXTRACT, {x8}, {3, 0})}));
+  ASSERT_EQ(d_rewriter.rewrite(ext), exp);
+}
+
 TEST_F(TestRewriterBv, bv_ssubo_elim) { test_elim_rule_bv(Kind::BV_SSUBO); }
 
 TEST_F(TestRewriterBv, bv_sub_elim) { test_elim_rule_bv(Kind::BV_SUB); }

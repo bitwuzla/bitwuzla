@@ -509,6 +509,8 @@ tests_smt2 = [
   ['preprocess/normalize24.smt2'],
   ['preprocess/normalize25.smt2'],
   ['preprocess/normalize26.smt2'],
+  ['preprocess/normalize_issue218.smt2'],
+  ['preprocess/sdiv_mul_sdiv_64.smt2'],
   ['preprocess/normalize-murxla-f860beab6dda8a8b.min.smt2'],
   ['preprocess/quant/alpha1.smt2', ['-p']],
   ['preprocess/quant/alpha2.smt2', ['-p']],
