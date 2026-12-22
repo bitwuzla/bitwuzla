@@ -160,6 +160,8 @@ class PassNormalize : public PreprocessingPass
 
   void normalize_adders(const std::vector<Node>& assertions,
                         std::vector<Node>& norm_assertions);
+  void normalize_adders_linear(const std::vector<Node>& assertions,
+                               std::vector<Node>& norm_assertions);
   void collect_adders(const std::vector<Node>& assertions,
                       std::map<Node, OccMap>& adders);
 
@@ -189,6 +191,7 @@ class PassNormalize : public PreprocessingPass
     uint64_t& num_normalized_assertions;
     uint64_t& num_pass1_successful;
     uint64_t& num_pass2_successful;
+    uint64_t& num_pass3_successful;
   } d_stats;
 };
 
