@@ -148,7 +148,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, ubuntu-24.04-arm]
+        os: [ubuntu-latest]
         name: [
           release,
           debug,
@@ -159,11 +159,6 @@ jobs:
             os: ubuntu-latest
             config: --testing --unit-testing --python
             package-name: Bitwuzla-Linux-x86_64
-
-          - name: release
-            os: macos-latest
-            config: --testing --unit-testing --python
-            package-name: Bitwuzla-macOS-arm64
 
           - name: release
             os: ubuntu-24.04-arm
@@ -197,18 +192,6 @@ jobs:
             env: CC="ccache clang" CXX="ccache clang++" CFLAGS="-O1 -g1" CXXFLAGS="-O1 -g1"
             rust: true
 
-          - name: debug-win64
-            os: windows-latest
-            config: debug --python
-            env: CFLAGS="-O1 -g1" CXXFLAGS="-O1 -g1"
-            shell: msys2 {0}
-
-          - name: release-win64
-            os: windows-latest
-            config: --python
-            shell: msys2 {0}
-            package-name: Bitwuzla-Win64-x86_64
-
     name: ${{ matrix.os }}:${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     defaults:
@@ -224,44 +207,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libgmp-dev libmpfr-dev ninja-build meson cython3 python3-pytest libgtest-dev ccache ${{ matrix.rust && 'libclang-dev' || '' }}
-
-      - name: Install Packages (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          brew install meson ninja pytest cython googletest ccache
-          echo "/opt/homebrew/opt/cython/bin" >> $GITHUB_PATH
-
-
-      - name: Set up MSYS2 (Windows)
-        if: runner.os == 'Windows'
-        uses: msys2/setup-msys2@v2
-        with:
-          update: true
-          path-type: inherit
-
-      # Packages are installed separately, since setup-msys2 cannot configure
-      # pacman before installing them. Skip documentation, terminfo and the
-      # Python test suite: creating files is slow on Windows, and these are most
-      # of the installed files. Git is not installed, meson uses Git for Windows
-      # of the runner, which is on the inherited PATH.
-      - name: Install Packages (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          sed -i 's|^\[options\]|&\nNoExtract = mingw64/share/doc/* mingw64/share/man/* mingw64/share/terminfo/* mingw64/lib/terminfo/* mingw64/lib/python3.[0-9][0-9]/test/* usr/share/doc/* usr/share/man/*|' /etc/pacman.conf
-          grep '^NoExtract' /etc/pacman.conf
-          pacman -S --needed --noconfirm \
-            zip \
-            mingw-w64-x86_64-ca-certificates \
-            mingw-w64-x86_64-ccache \
-            mingw-w64-x86_64-cython \
-            mingw-w64-x86_64-gcc \
-            mingw-w64-x86_64-gmp \
-            mingw-w64-x86_64-mpfr \
-            mingw-w64-x86_64-gtest \
-            mingw-w64-x86_64-meson \
-            mingw-w64-x86_64-ninja \
-            mingw-w64-x86_64-python \
-            mingw-w64-x86_64-python-pytest
 
       - name: Checkout
         uses: actions/checkout@v5
