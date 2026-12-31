@@ -554,6 +554,25 @@ collect_extracts(const Node& assertion,
 }
 
 void
+collect_selects(
+    const Node& assertion,
+    std::unordered_map<Node, std::vector<std::pair<Node, Node>>>& selects)
+{
+  if (assertion.kind() == Kind::EQUAL)
+  {
+    auto try_collect = [&](const Node& sel, const Node& val) {
+      if (sel.kind() == Kind::SELECT && sel[0].is_const() && sel[1].is_value()
+          && sel[1].type().is_bv() && sel[1].type().bv_size() <= 16)
+      {
+        selects[sel[0]].emplace_back(sel[1], val);
+      }
+    };
+    try_collect(assertion[0], assertion[1]);
+    try_collect(assertion[1], assertion[0]);
+  }
+}
+
+void
 extract_terms(NodeManager& nm,
               uint64_t offset,
               uint64_t upper,
@@ -629,6 +648,7 @@ PassVariableSubstitution::apply(AssertionVector& assertions)
   // Check current set of assertions for substitution candidates.
   assert(d_candidates.empty());
   std::unordered_map<Node, std::vector<std::pair<Node, Node>>> extract_map;
+  std::unordered_map<Node, std::vector<std::pair<Node, Node>>> select_map;
   std::vector<std::tuple<Node, Node, Node, size_t>> concats;
   {
     util::Timer timer(d_stats.time_register);
@@ -661,6 +681,7 @@ PassVariableSubstitution::apply(AssertionVector& assertions)
       if (normalized.empty())
       {
         collect_extracts(assertion, extract_map);
+        collect_selects(assertion, select_map);
         continue;
       }
       // Explicitly add normalized assertion that was derived from assertion.
@@ -728,6 +749,10 @@ PassVariableSubstitution::apply(AssertionVector& assertions)
   {
     process_extracts(extract_map, assertions);
   }
+  if (!select_map.empty())
+  {
+    process_selects(select_map, assertions);
+  }
 
   Log(1) << "Found " << d_candidates.size() << " substitution candidates";
 
@@ -781,11 +806,18 @@ PassVariableSubstitution::apply(AssertionVector& assertions)
         d_stats.num_eq_elim_extracts += ite->second;
         ++d_stats.num_eq_elim_extracts_substs;
       }
+      auto its = d_select_eqs.find(assertion);
+      if (its != d_select_eqs.end())
+      {
+        d_stats.num_eq_elim_selects += its->second;
+        ++d_stats.num_eq_elim_selects_substs;
+      }
       Log(2) << "Add substitution: " << var << " -> " << it->second;
     }
     d_candidates.clear();
     d_candidate_vars.clear();
     d_extract_eqs.clear();
+    d_select_eqs.clear();
     d_cache_num_substs = d_substitutions.size();
     d_stats.num_substs = d_substitutions.size();
     Log(1) << d_substitutions.size() << " substitutions after cycle removal";
@@ -1379,6 +1411,118 @@ PassVariableSubstitution::process_extracts(
   }
 }
 
+void
+PassVariableSubstitution::process_selects(
+    const std::unordered_map<Node, std::vector<std::pair<Node, Node>>>&
+        select_map,
+    AssertionVector& assertions)
+{
+  NodeManager& nm = d_env.nm();
+  Rewriter& rw    = d_env.rewriter();
+
+  for (const auto& [var, selects] : select_map)
+  {
+    if (!can_substitute(var) || d_candidates.find(var) != d_candidates.end())
+    {
+      continue;
+    }
+
+    const Type& arr_type = var.type();
+    assert(arr_type.is_array() && arr_type.array_index().is_bv());
+    uint64_t width = arr_type.array_index().bv_size();
+    if (width > 16)
+    {
+      continue;
+    }
+    uint64_t domain_size = uint64_t{1} << width;
+    if (selects.size() < domain_size)
+    {
+      continue;
+    }
+
+    std::vector<Node> idx_vals(domain_size);
+    std::vector<Node> idx_nodes(domain_size);
+    uint64_t covered = 0;
+
+    for (const auto& [idx_node, val_node] : selects)
+    {
+      uint64_t idx = idx_node.value<BitVector>().to_uint64();
+      assert(idx < domain_size);
+      Node val_rw = rw.rewrite(val_node);
+      if (val_rw.kind() == Kind::SELECT && val_rw[0] == var
+          && val_rw[1] == idx_node)
+      {
+        continue;
+      }
+      if (idx_vals[idx].is_null())
+      {
+        idx_vals[idx]  = val_rw;
+        idx_nodes[idx] = idx_node;
+        ++covered;
+      }
+      else
+      {
+        int32_t p_new = priority(val_rw);
+        int32_t p_cur = priority(idx_vals[idx]);
+        if (p_new < p_cur
+            || (p_new == p_cur && val_rw.id() < idx_vals[idx].id()))
+        {
+          idx_vals[idx] = val_rw;
+        }
+      }
+    }
+
+    if (covered != domain_size)
+    {
+      continue;
+    }
+
+    std::unordered_map<Node, uint64_t> counts;
+    counts.reserve(std::min<uint64_t>(domain_size, 256));
+    for (uint64_t i = 0; i < domain_size; ++i)
+    {
+      ++counts[idx_vals[i]];
+    }
+
+    Node v_default;
+    uint64_t max_count = 0;
+    for (const auto& [val, cnt] : counts)
+    {
+      if (cnt > max_count
+          || (cnt == max_count
+              && (priority(val) < priority(v_default)
+                  || (priority(val) == priority(v_default)
+                      && val.id() < v_default.id()))))
+      {
+        v_default = val;
+        max_count = cnt;
+      }
+    }
+
+    uint64_t overrides = domain_size - max_count;
+    // Gate on >= 75% default dominance to avoid synthesizing deep STORE
+    // chains for dense, heterogeneous arrays (such as microcode ROMs).
+    if (overrides * 4 > domain_size)
+    {
+      continue;
+    }
+
+    Node arr = nm.mk_const_array(arr_type, v_default);
+    for (uint64_t i = 0; i < domain_size; ++i)
+    {
+      if (idx_vals[i] != v_default)
+      {
+        arr = nm.mk_node(Kind::STORE, {arr, idx_nodes[i], idx_vals[i]});
+      }
+    }
+    Node eq      = nm.mk_node(Kind::EQUAL, {var, arr});
+    size_t index = assertions.size();
+    assertions.push_back(eq, Node());
+    add_candidate(assertions, var, arr, eq, index);
+    d_select_eqs.emplace(eq, selects.size());
+  }
+}
+
 // Partition overlapping bit-ranges into non-overlapping sub-ranges.
 //
 // `indices` maps bit-ranges [u:l] to the terms (BV_EXTRACT nodes) that use
@@ -1530,7 +1674,11 @@ PassVariableSubstitution::Statistics::Statistics(util::Statistics& stats,
       num_eq_elim_extracts(
           stats.new_stat<uint64_t>(prefix + "num_eq_elim_extract")),
       num_eq_elim_extracts_substs(
-          stats.new_stat<uint64_t>(prefix + "num_eq_elim_extract_substs"))
+          stats.new_stat<uint64_t>(prefix + "num_eq_elim_extract_substs")),
+      num_eq_elim_selects(
+          stats.new_stat<uint64_t>(prefix + "num_eq_elim_select")),
+      num_eq_elim_selects_substs(
+          stats.new_stat<uint64_t>(prefix + "num_eq_elim_select_substs"))
 
 {
 }

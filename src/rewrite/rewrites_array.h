@@ -16,8 +16,28 @@
 namespace bzla {
 
 template <>
+Node RewriteRule<RewriteRuleKind::ARRAY_SELECT_CONST>::_apply(
+    Rewriter& rewriter, const Node& node);
+
+template <>
+Node RewriteRule<RewriteRuleKind::ARRAY_SELECT_STORE_EQ>::_apply(
+    Rewriter& rewriter, const Node& node);
+
+template <>
 Node RewriteRule<RewriteRuleKind::ARRAY_PROP_SELECT>::_apply(Rewriter& rewriter,
                                                              const Node& node);
+
+template <>
+Node RewriteRule<RewriteRuleKind::ARRAY_STORE_CONST>::_apply(Rewriter& rewriter,
+                                                             const Node& node);
+
+template <>
+Node RewriteRule<RewriteRuleKind::ARRAY_STORE_OVERWRITE>::_apply(
+    Rewriter& rewriter, const Node& node);
+
+template <>
+Node RewriteRule<RewriteRuleKind::ARRAY_STORE_COLLAPSE>::_apply(
+    Rewriter& rewriter, const Node& node);
 
 }
 

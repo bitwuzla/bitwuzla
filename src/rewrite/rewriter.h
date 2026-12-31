@@ -216,6 +216,21 @@ class Rewriter
 
   NodeManager& nm();
 
+  struct ConstStoreInfo
+  {
+    uint32_t depth      = 0;
+    uint32_t next_check = 0;
+  };
+
+  /**
+   * Access cache of constant-index STORE chain depths for linear-time
+   * full-coverage collapse.
+   */
+  std::unordered_map<Node, ConstStoreInfo>& const_store_info()
+  {
+    return d_const_store_info;
+  }
+
  protected:
   /** The limit for recursive calls to _rewrite(). */
   static constexpr uint64_t RECURSION_LIMIT = 4096;
@@ -352,6 +367,10 @@ class Rewriter
   const bool d_arithmetic;
   /** Cache nodes rewritten during rewrite(), maps node to rewritten form. */
   std::unordered_map<Node, Node> d_cache;
+  /**
+   * Cache of constant-index STORE chain lengths and next collapse check depth.
+   */
+  std::unordered_map<Node, ConstStoreInfo> d_const_store_info;
   /**
    * Cache nodes rewritten during eval(), maps node to rewritten form.
    * This points to the general rewriter cache (d_cache) if the rewrite level
@@ -860,7 +879,15 @@ enum class RewriteRuleKind
 
   //// select
   // Level 1+
+  ARRAY_SELECT_CONST,
+  ARRAY_SELECT_STORE_EQ,
   ARRAY_PROP_SELECT,
+
+  //// store
+  // Level 1+
+  ARRAY_STORE_CONST,
+  ARRAY_STORE_OVERWRITE,
+  ARRAY_STORE_COLLAPSE,
 
   /* Quantifier rewrites*/
   EXISTS_ELIM,
