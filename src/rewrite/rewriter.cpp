@@ -472,6 +472,7 @@ Rewriter::clear_cache()
   if (!d_recursion_limit_reached)
   {
     d_cache.clear();
+    d_const_store_info.clear();
   }
   // d_eval_cache is d_cache if the rewrite level is greater 0.
   if (&d_eval_cache != &d_cache)
@@ -2088,6 +2089,8 @@ Rewriter::rewrite_select(const Node& node)
 
   if (d_level >= 1)
   {
+    BZLA_APPLY_RW_RULE(ARRAY_SELECT_CONST);
+    BZLA_APPLY_RW_RULE(ARRAY_SELECT_STORE_EQ);
     BZLA_APPLY_RW_RULE(ARRAY_PROP_SELECT);
   }
 
@@ -2098,8 +2101,18 @@ DONE:
 Node
 Rewriter::rewrite_store(const Node& node)
 {
-  // TODO
-  return node;
+  RewriteRuleKind kind;
+  Node res = node;
+
+  if (d_level >= 1)
+  {
+    BZLA_APPLY_RW_RULE(ARRAY_STORE_CONST);
+    BZLA_APPLY_RW_RULE(ARRAY_STORE_OVERWRITE);
+    BZLA_APPLY_RW_RULE(ARRAY_STORE_COLLAPSE);
+  }
+
+DONE:
+  return res;
 }
 
 /* Function rewrites -------------------------------------------------------- */
@@ -2448,7 +2461,12 @@ operator<<(std::ostream& out, RewriteRuleKind kind)
     CASE(FP_GEQ_ELIM);
     CASE(FP_GT_ELIM);
     CASE(FP_SUB_ELIM);
+    CASE(ARRAY_SELECT_CONST);
+    CASE(ARRAY_SELECT_STORE_EQ);
     CASE(ARRAY_PROP_SELECT);
+    CASE(ARRAY_STORE_CONST);
+    CASE(ARRAY_STORE_OVERWRITE);
+    CASE(ARRAY_STORE_COLLAPSE);
     CASE(NORMALIZE_COMM);
     CASE(EXISTS_ELIM);
   }

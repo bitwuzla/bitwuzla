@@ -3,6 +3,6 @@
 (declare-sort U 0)
 (declare-const i U)
 (declare-const i6 U)
-(assert (select (store ((as const (Array U Bool)) false) i6 false) i))
+(assert (select (store ((as const (Array U Bool)) false) i6 true) i))
 (check-sat)
 (check-sat)

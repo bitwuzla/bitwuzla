@@ -121,6 +121,11 @@ class PassVariableSubstitution : public PreprocessingPass
           extract_map,
       AssertionVector& assertions);
 
+  void process_selects(
+      const std::unordered_map<Node, std::vector<std::pair<Node, Node>>>&
+          select_map,
+      AssertionVector& assertions);
+
   /** Helper struct for extract elimination. */
   struct Range
   {
@@ -169,6 +174,12 @@ class PassVariableSubstitution : public PreprocessingPass
    * selected.
    */
   std::unordered_map<Node, size_t> d_extract_eqs;
+  /**
+   * Maps substitution assertions of the current apply() derived from selects
+   * to the number of selects they eliminate, counted if the candidate is
+   * selected.
+   */
+  std::unordered_map<Node, size_t> d_select_eqs;
 
   /**
    * Substitution cache, maps nodes to their substituted node. Pending
@@ -270,6 +281,8 @@ class PassVariableSubstitution : public PreprocessingPass
     uint64_t& num_norm_bv_slt;
     uint64_t& num_eq_elim_extracts;
     uint64_t& num_eq_elim_extracts_substs;
+    uint64_t& num_eq_elim_selects;
+    uint64_t& num_eq_elim_selects_substs;
   } d_stats;
 };
 
